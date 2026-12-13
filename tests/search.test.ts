@@ -11,7 +11,9 @@ import { createApiHandler } from '../src/http/api.ts';
 import { buildDocument } from '../src/http/openapi.ts';
 import { createHttpToolGateway } from '../src/adapters/mcp/http-gateway.ts';
 import { createMemoryAdapter } from '../src/adapters/memory/index.ts';
+import { createScanSearchIndex } from '../src/adapters/search/scan.ts';
 import { searchVersions, reduceHtml, SEARCH_BOUNDS, REGEX_UNSUPPORTED, type SearchResult } from '../src/application/search.ts';
+import type { SearchIndex } from '../src/ports/index.ts';
 import { anonymousAuth } from '../src/mcp/auth.ts';
 import { fakeMcp, type FakeTool } from './fake-mcp.ts';
 import { memoryHarness } from './helpers.ts';
@@ -349,6 +351,11 @@ test('raw-text self-closing tags, optional </head>, and abrupt comments are hand
   // `</head>` is optional: an unclosed head must not make the body unreachable.
   const headless = '<!doctype html><html><head><title>t</title><body><p>MARCH BUDGET</p></body></html>';
   assert.equal(reduceHtml(headless), 'MARCH BUDGET');
+  // Head text is metadata, not prose: an unclosed head skips to <body>, so nothing in it is searchable.
+  assert.equal(
+    reduceHtml('<!doctype html><html><head>HEADTEXT<meta charset="utf-8"><body><p>BODY TEXT</p></body></html>'),
+    'BODY TEXT',
+  );
 
   // `<!-->` and `<!--->` are empty comments, not comments that swallow the rest of the document.
   assert.equal(reduceHtml('<p>before</p><!--><p>AFTERTEXT</p>'), 'before AFTERTEXT');
@@ -532,7 +539,7 @@ test('MCP and REST agree on invalid search arguments', async () => {
   assert.deepEqual(viaMcp, viaRest);
 });
 
-test('limit 51 is clamped to the declared maximum of 50, and query= is not an alias', async () => {
+test('the limit ceiling is 50 across artifacts and 200 for one, and query= is not an alias', async () => {
   const adapter = createMemoryAdapter();
   const count = 60;
   await adapter.store.put({
@@ -560,25 +567,257 @@ test('limit 51 is clamped to the declared maximum of 50, and query= is not an al
   const tools = createArtifactTools(deps, { auth: anonymousAuth('sean') });
   const handler = createApiHandler({ deps, auth: anonymousAuth('sean'), baseUrl: 'https://artifactkit.dev' });
 
-  // The declared maximum and the enforced maximum must be the same 50.
+  // The declared maximum is the largest ceiling any request can reach; the effective ceiling depends
+  // on whether one artifact was named. Both surfaces declare the same 200.
   const spec = tools.specs.find((s) => s.name === 'artifact_search');
-  assert.equal((spec!.inputSchema.properties as Record<string, { maximum?: number }>).limit?.maximum, 50);
+  assert.equal((spec!.inputSchema.properties as Record<string, { maximum?: number }>).limit?.maximum, 200);
   const doc = buildDocument('https://artifactkit.dev') as {
     paths: Record<string, { get: { parameters: { name: string; schema: { maximum?: number } }[]; responses: Record<string, unknown> } }>;
   };
   const search = doc.paths['/api/artifacts/search']!.get;
-  assert.equal(search.parameters.find((p) => p.name === 'limit')?.schema.maximum, 50);
+  assert.equal(search.parameters.find((p) => p.name === 'limit')?.schema.maximum, 200);
   assert.equal('409' in search.responses, false, 'a read cannot conflict');
 
   const viaMcp = payload<SearchResult>(await tools.call('artifact_search', { query: 'hit', limit: 51 }));
-  assert.equal(viaMcp.matches.length, 50, 'MCP clamps 51 to the declared max');
+  assert.equal(viaMcp.matches.length, 50, 'across artifacts, MCP clamps 51 to 50');
 
   const viaRest = (await (await handler(new Request(
     'https://artifactkit.dev/api/artifacts/search?q=hit&limit=51',
   ))).json()) as SearchResult;
-  assert.equal(viaRest.matches.length, 50, 'REST clamps 51 to the declared max');
+  assert.equal(viaRest.matches.length, 50, 'across artifacts, REST clamps 51 to 50');
+
+  // One artifact has a corpus of at most 64 versions, so 60 matches is the whole answer, not an
+  // overrun: the same 51 that is clamped to 50 above is honoured here.
+  const oneMcp = payload<SearchResult>(
+    await tools.call('artifact_search', { query: 'hit', artifactId: 'art_7777777777777777', limit: 51 }),
+  );
+  assert.equal(oneMcp.matches.length, 51, 'one artifact honours 51');
+  const oneRest = (await (await handler(new Request(
+    'https://artifactkit.dev/api/artifacts/search?q=hit&artifactId=art_7777777777777777&limit=51',
+  ))).json()) as SearchResult;
+  assert.equal(oneRest.matches.length, 51, 'REST agrees with MCP on the single-artifact ceiling');
 
   // `query=` was an undeclared alias; only `q` is the contract.
   const alias = await handler(new Request('https://artifactkit.dev/api/artifacts/search?query=hit'));
   assert.equal(alias.status, 400);
+});
+
+/**
+ * Seed an artifact straight into a memory adapter — one body per version, in order — so a test can
+ * build a corpus the publish path's per-artifact cap would never produce.
+ */
+async function seedArtifact(
+  adapter: ReturnType<typeof createMemoryAdapter>,
+  options: { id: string; bodies: readonly string[]; owner?: string; title?: string },
+): Promise<string> {
+  const owner = options.owner ?? 'sean';
+  const bodies = options.bodies;
+  await adapter.store.put({
+    id: options.id as never,
+    title: options.title ?? 'Seeded',
+    description: '',
+    owner,
+    version: bodies.length,
+    versions: bodies.map((_, index) => ({
+      version: index + 1,
+      bytes: 20,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      createdBy: owner,
+    })),
+    shareToken: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  });
+  for (const [index, body] of bodies.entries()) {
+    await adapter.bodies.put(`${options.id}/${index + 1}`, page(body));
+  }
+  return options.id;
+}
+
+test('an injected SearchIndex names the candidates, and the use case still matches and falls back', async () => {
+  const adapter = createMemoryAdapter();
+  const harness = await memoryHarness();
+  // All three versions say "alpha", so the scan finds three: a narrower answer can only come from the
+  // index, and a wider one cannot come from it because the use case re-reads and re-matches.
+  const id = await seedArtifact(adapter, {
+    id: 'art_9999999999999999',
+    bodies: ['<p>alpha one</p>', '<p>alpha two</p>', '<p>alpha three</p>'],
+  });
+  const deps = { ...harness.deps, store: adapter.store, bodies: adapter.bodies };
+
+  const requests: { owner: string; terms: readonly string[]; limit: number }[] = [];
+  const index: SearchIndex = {
+    search: async (request) => {
+      requests.push({ owner: request.owner, terms: [...request.terms], limit: request.limit });
+      return [{ artifactId: id, version: 2 }];
+    },
+  };
+
+  const narrowed = await searchVersions({ ...deps, search: index }, { owner: 'sean', query: 'ALPHA' });
+  assert.deepEqual(narrowed.matches.map((m) => m.version), [2], 'the scan would have returned all three');
+  assert.deepEqual(requests, [{ owner: 'sean', terms: ['alpha'], limit: SEARCH_BOUNDS.maxVersions }]);
+  assert.deepEqual(narrowed.scanned, { artifacts: 1, versions: 1, truncated: false }, 'only the candidate body was read');
+  assert.match(narrowed.matches[0]!.snippet, /alpha two/, 'the snippet comes from the body, not the index');
+
+  // `null` means "I cannot answer this one": the scan runs, unchanged, newest first.
+  const nullIndex: SearchIndex = { search: async () => null };
+  const fallback = await searchVersions({ ...deps, search: nullIndex }, { owner: 'sean', query: 'alpha' });
+  assert.deepEqual(fallback.matches.map((m) => m.version), [3, 2, 1]);
+  assert.deepEqual(fallback.scanned, { artifacts: 1, versions: 3, truncated: false });
+  assert.deepEqual(
+    await searchVersions({ ...deps, search: nullIndex }, { owner: 'sean', query: 'alpha' }),
+    fallback,
+    'the fallback is exactly the scan path',
+  );
+
+  // An empty answer is an answer: the index answered and has nothing, so the scan must NOT run.
+  const emptyIndex: SearchIndex = { search: async () => [] };
+  const answeredNone = await searchVersions({ ...deps, search: emptyIndex }, { owner: 'sean', query: 'alpha' });
+  assert.deepEqual(answeredNone.matches, []);
+  assert.deepEqual(answeredNone.scanned, { artifacts: 0, versions: 0, truncated: false });
+
+  // The shipped default adapter is the scan, stated explicitly.
+  assert.equal(await createScanSearchIndex().search({ owner: 'sean', terms: ['alpha'], limit: 50 }), null);
+});
+
+test('an index that over-returns cannot widen the answer', async () => {
+  const harness = await memoryHarness();
+  const adapter = createMemoryAdapter();
+
+  // 260 versions of one artifact, every one a hit: the index names them all.
+  const many = SEARCH_BOUNDS.maxVersions + 60;
+  const id = await seedArtifact(adapter, { id: 'art_aaaaaaaaaaaaaaaa', bodies: Array.from({ length: many }, () => '<p>spread hit</p>') });
+  const allVersions: SearchIndex = {
+    search: async () => Array.from({ length: many }, (_, i) => ({ artifactId: id, version: i + 1 })),
+  };
+  const deps = { ...harness.deps, store: adapter.store, bodies: adapter.bodies, search: allVersions };
+
+  const capped = await searchVersions(deps, { owner: 'sean', query: 'spread' });
+  assert.equal(capped.matches.length, SEARCH_BOUNDS.maxMatches, 'the cross-artifact match bound still holds');
+  assert.equal(capped.scanned.truncated, true, 'a bound, not the index, stopped it');
+
+  // A query nothing contains shows the version bound itself: 260 candidates, 200 read.
+  const versionBound = await searchVersions(deps, { owner: 'sean', query: 'absent-term' });
+  assert.equal(versionBound.matches.length, 0);
+  assert.equal(versionBound.scanned.versions, SEARCH_BOUNDS.maxVersions);
+  assert.equal(versionBound.scanned.truncated, true);
+
+  // 60 artifacts, one version each: the artifact bound is 50, and it still reports truncation.
+  const wide = createMemoryAdapter();
+  for (let i = 0; i < SEARCH_BOUNDS.maxArtifacts + 10; i += 1) {
+    await seedArtifact(wide, { id: `art_${String(i).padStart(16, '0')}`, bodies: ['<p>filler</p>'] });
+  }
+  const everyArtifact: SearchIndex = {
+    search: async () =>
+      Array.from({ length: SEARCH_BOUNDS.maxArtifacts + 10 }, (_, i) => ({
+        artifactId: `art_${String(i).padStart(16, '0')}`,
+        version: 1,
+      })),
+  };
+  const acrossArtifacts = await searchVersions(
+    { ...harness.deps, store: wide.store, bodies: wide.bodies, search: everyArtifact },
+    { owner: 'sean', query: 'absent-term' },
+  );
+  assert.equal(acrossArtifacts.scanned.artifacts, SEARCH_BOUNDS.maxArtifacts);
+  assert.equal(acrossArtifacts.scanned.truncated, true);
+
+  // Candidates the store will not vouch for are dropped, not read: an unknown id cannot make an
+  // artifact appear, and someone else's id cannot leak their text.
+  const mine = await seedArtifact(adapter, { id: 'art_bbbbbbbbbbbbbbbb', bodies: ['<p>needle</p>'] });
+  await seedArtifact(adapter, { id: 'art_cccccccccccccccc', bodies: ['<p>needle elsewhere</p>'], owner: 'priya' });
+  const hostile: SearchIndex = {
+    search: async () => [
+      { artifactId: 'art_0000000000000000', version: 1 },
+      { artifactId: 'art_cccccccccccccccc', version: 1 },
+      { artifactId: mine, version: 1 },
+    ],
+  };
+  const vouched = await searchVersions(
+    { ...harness.deps, store: adapter.store, bodies: adapter.bodies, search: hostile },
+    { owner: 'sean', query: 'needle' },
+  );
+  assert.deepEqual(vouched.matches.map((m) => [m.artifactId, m.version]), [[mine, 1]]);
+  assert.equal(vouched.scanned.artifacts, 1, 'only the artifact the store says is yours was read');
+  assert.doesNotMatch(JSON.stringify(vouched), /elsewhere/);
+});
+
+test('history says which versions said it, and is absent across artifacts', async () => {
+  const adapter = createMemoryAdapter();
+  const harness = await memoryHarness();
+  const id = await seedArtifact(adapter, {
+    id: 'art_dddddddddddddddd',
+    bodies: [
+      '<p>PRICING paragraph</p>', // 1: says it
+      '<p>something else entirely</p>', // 2: does not
+      '<p>PRICING again, reworded</p>', // 3: says it
+      '<p>we removed the paragraph</p>', // 4, current: does not
+    ],
+  });
+  const deps = { ...harness.deps, store: adapter.store, bodies: adapter.bodies };
+
+  const found = await searchVersions(deps, { owner: 'sean', query: 'pricing', artifactId: id });
+  assert.deepEqual(found.matches.map((m) => m.version), [3, 1], 'matches stay newest first');
+  assert.deepEqual(found.history, {
+    firstVersion: 1,
+    lastVersion: 3,
+    versions: [1, 3],
+    presentInLatest: false,
+  });
+
+  // The same term across artifacts has no single "latest" to compare against.
+  const acrossArtifacts = await searchVersions(deps, { owner: 'sean', query: 'pricing' });
+  assert.equal(acrossArtifacts.matches.length, 2);
+  assert.equal('history' in acrossArtifacts, false, 'no history without a named artifact');
+
+  // Nothing matched, so there is no version to name.
+  const none = await searchVersions(deps, { owner: 'sean', query: 'unfindable', artifactId: id });
+  assert.deepEqual(none.matches, []);
+  assert.equal('history' in none, false);
+
+  // A term that survived into the current version says so.
+  const current = await searchVersions(deps, { owner: 'sean', query: 'paragraph', artifactId: id });
+  assert.deepEqual(current.history, {
+    firstVersion: 1,
+    lastVersion: 4,
+    versions: [1, 4],
+    presentInLatest: true,
+  });
+});
+
+test('one artifact may return its whole corpus: 60 versions, 60 matches on every surface', async () => {
+  const adapter = createMemoryAdapter();
+  const harness = await memoryHarness();
+  const id = await seedArtifact(adapter, {
+    id: 'art_eeeeeeeeeeeeeeee',
+    bodies: Array.from({ length: 60 }, () => '<p>shared token</p>'),
+  });
+  const deps = { ...harness.deps, store: adapter.store, bodies: adapter.bodies };
+
+  const found = await searchVersions(deps, { owner: 'sean', query: 'shared', artifactId: id });
+  assert.equal(found.matches.length, 60, 'the cross-artifact match bound does not apply to one artifact');
+  assert.equal(found.scanned.truncated, false, 'nothing was cut: 60 of 64 is the whole corpus');
+  assert.deepEqual(found.history, {
+    firstVersion: 1,
+    lastVersion: 60,
+    versions: Array.from({ length: 60 }, (_, i) => i + 1),
+    presentInLatest: true,
+  });
+
+  // Across artifacts the ceiling is still the match bound.
+  const capped = await searchVersions(deps, { owner: 'sean', query: 'shared' });
+  assert.equal(capped.matches.length, SEARCH_BOUNDS.maxMatches);
+  assert.equal(capped.scanned.truncated, true);
+
+  // Both surfaces carry the same ceiling, not a hidden 50.
+  const tools = createArtifactTools(deps, { auth: anonymousAuth('sean') });
+  const viaMcp = payload<SearchResult>(await tools.call('artifact_search', { query: 'shared', artifactId: id }));
+  assert.equal(viaMcp.matches.length, 60);
+  assert.deepEqual(viaMcp.history, found.history);
+
+  const handler = createApiHandler({ deps, auth: anonymousAuth('sean'), baseUrl: 'https://artifactkit.dev' });
+  const viaRest = (await (await handler(new Request(
+    `https://artifactkit.dev/api/artifacts/search?q=shared&artifactId=${id}`,
+  ))).json()) as SearchResult;
+  assert.equal(viaRest.matches.length, 60);
+  assert.deepEqual(viaRest, viaMcp, 'REST and MCP agree on the whole-corpus answer');
 });

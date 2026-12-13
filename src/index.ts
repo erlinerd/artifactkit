@@ -14,6 +14,7 @@ export { createEventService, type ActivityReader, type EventService } from './ap
 export * from './adapters/runtime/node.ts';
 export * from './adapters/memory/index.ts';
 export * from './adapters/fs/index.ts';
+export * from './adapters/search/scan.ts';
 export * from './http/handler.ts';
 
 export * from './domain/access.ts';

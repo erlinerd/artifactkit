@@ -137,12 +137,18 @@ export function buildDocument(base: string): Record<string, unknown> {
             'template, noscript and svg contents are never searched. Every whitespace-separated term must appear, ' +
             'case-insensitively, and matching is linear and exact. Regex mode is not available: a user-supplied ' +
             'pattern cannot be bounded in this runtime, so a non-"text" mode parameter is refused. Bounded to 50 ' +
-            'artifacts, 200 versions, 4 MB of HTML and 50 matches; truncated says a bound stopped the walk. One ' +
+            'artifacts, 200 versions, 4 MB of HTML and 50 matches — or 200 matches when artifactId names one ' +
+            'artifact, whose whole corpus is bounded anyway; truncated says a bound stopped the walk. One ' +
             'result per matching version, with a plain-text snippet of at most 160 characters. No ranking.',
           parameters: [
             { name: 'q', in: 'query', required: true, schema: { type: 'string', maxLength: 200 }, description: 'Text to find' },
             { name: 'artifactId', in: 'query', schema: { type: 'string' }, description: 'Search one artifact; it must be yours' },
-            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 50 } },
+            {
+              name: 'limit',
+              in: 'query',
+              schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+              description: 'Matches to return. Default and max 50 across artifacts, or 200 when artifactId names one',
+            },
           ],
           responses: {
             '200': {
@@ -174,6 +180,19 @@ export function buildDocument(base: string): Record<string, unknown> {
                           artifacts: { type: 'integer' },
                           versions: { type: 'integer' },
                           truncated: { type: 'boolean', description: 'A bound stopped the walk before the store ended' },
+                        },
+                      },
+                      history: {
+                        type: 'object',
+                        description:
+                          'Present only when artifactId named one artifact that matched: which of its versions said ' +
+                          'this. Absent for a cross-artifact search, and absent when nothing matched.',
+                        required: ['firstVersion', 'lastVersion', 'versions', 'presentInLatest'],
+                        properties: {
+                          firstVersion: { type: 'integer', description: 'Oldest matching version' },
+                          lastVersion: { type: 'integer', description: 'Newest matching version' },
+                          versions: { type: 'array', items: { type: 'integer' }, description: 'Every matching version, ascending' },
+                          presentInLatest: { type: 'boolean', description: 'Whether the artifact’s current version is one of them' },
                         },
                       },
                     },

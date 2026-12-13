@@ -267,13 +267,45 @@ match. Results are grouped per artifact, and versions are newest first within ea
 
 There is no regex mode: a user-supplied pattern cannot be bounded in V8, so a request that still sends
 `mode` other than `"text"` is refused with `invalid` rather than silently downgraded. A host that wants
-fancier matching brings its own search adapter — a `SearchIndex` port is the next addition.
+fancier matching brings its own adapter: the `SearchIndex` port (`Deps.search`) is asked for candidate
+`{ artifactId, version }` pairs and nothing else. The use case still reads each candidate body, still
+matches the text and still cuts the snippet, so ownership, the bounds and "a snippet is never markup"
+stay in one implementation. `null` from the adapter means "I cannot answer this one" and the store
+scan runs; `createScanSearchIndex()` is that default, stated explicitly.
 
-Bounds are the same in both surfaces — 50 artifacts, 200 versions, 4 MB of HTML, 50 matches — and
-`scanned.truncated` is true whenever a bound, not the store, ended the results. Narrow with
-`artifactId` (it must be yours: an unknown id is `not_found`, another owner's is `forbidden`). No
-ranking, no index, no embeddings: an embedding needs an API key, and this kernel runs with no account
-and no secrets.
+Narrowing to one artifact also summarises the answer, so "which version said this" does not need 64
+rows diffed by hand:
+
+```
+GET /api/artifacts/search?q=pricing&artifactId=art_…
+→ { …, "history": { "firstVersion": 1, "lastVersion": 3, "versions": [1, 3],
+                    "presentInLatest": false } }
+```
+
+`history.versions` is ascending and de-duplicated, computed from the matches already found (no extra
+reads). It is absent for a cross-artifact search, which has no single "latest", and absent when
+nothing matched.
+
+Bounds are the same in both surfaces, and one artifact may return its whole corpus:
+
+| Bound | Across artifacts | One artifact (`artifactId`) |
+| --- | --- | --- |
+| artifacts read | 50 | 1 |
+| versions read | 200 | 200 |
+| HTML reduced | 4 MB | 4 MB |
+| matches returned | 50 | 200 |
+| snippet length | 160 chars | 160 chars |
+
+`DEFAULT_LIMITS` caps an artifact at 64 edits, so 200 matches is every version it can have; the raise
+means the 51st matching version of one page is no longer refused for no reason. `scanned.truncated`
+is true whenever a bound, not the store, ended the results. Narrow with `artifactId` (it must be
+yours: an unknown id is `not_found`, another owner's is `forbidden`). No ranking and no embeddings: an
+embedding needs an API key, and this kernel runs with no account and no secrets.
+
+The search tests are gated by mutation, not by coverage: `npm run test:mutation` applies a table of
+deliberate breaks (oldest-first walk, a dropped ownership check, an unclamped snippet, an ignored
+index) to a temp copy and fails if any of them survives the suite. It is separate from `npm test`
+because it runs the suite once per break.
 
 ## Webhooks
 

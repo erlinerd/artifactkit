@@ -11,7 +11,7 @@ import { accessFor, DEFAULT_ACCESS } from '../domain/access.ts';
 import { artifactCsp } from '../domain/policy/csp.ts';
 import { normalizeFragment } from '../domain/policy/fragment.ts';
 import { unsupported } from '../domain/errors.ts';
-import type { AccessRequestStore, AccessStore, AnalyticsStore, ArtifactStore, AssetStore, BodyStore, CommentStore, DocStore, FileSourceRegistry, GrantStore, InviteStore, LeadStore, MessageSender, PrincipalDirectory, RoomHub, Runtime, Sampler, StateStore, ToolGateway, UploadTicketLedger, VerificationCodeStore } from '../ports/index.ts';
+import type { AccessRequestStore, AccessStore, AnalyticsStore, ArtifactStore, AssetStore, BodyStore, CommentStore, DocStore, FileSourceRegistry, GrantStore, InviteStore, LeadStore, MessageSender, PrincipalDirectory, RoomHub, Runtime, Sampler, SearchIndex, StateStore, ToolGateway, UploadTicketLedger, VerificationCodeStore } from '../ports/index.ts';
 import { commitMutation, type ActivityReader } from './events.ts';
 import { assertDeclarationServable } from './capabilities/declaration.ts';
 import { checkSharePassword, hashSharePassword } from './share-password.ts';
@@ -36,6 +36,13 @@ export interface Deps {
   readonly access?: AccessStore;
   readonly leads?: LeadStore;
   readonly analytics?: AnalyticsStore;
+  /**
+   * Optional: the host's own search index. Absent means search walks the store's bodies, which is the
+   * default and needs no index at all. Present and answering `null` also walks, so a cold index is a
+   * slower answer rather than an empty one. It returns CANDIDATES only — the use case still reads the
+   * bodies, matches the text and bounds the answer.
+   */
+  readonly search?: SearchIndex;
   /** Optional: webhook subscriptions. Absent means the deployment has no webhook routes. */
   readonly webhooks?: {
     create(input: { ownerId: string; url: string; kinds?: unknown; artifactIds?: unknown }): Promise<unknown>;

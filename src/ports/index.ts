@@ -283,6 +283,7 @@ export * from './verification-store.ts';
 export * from './access-request-store.ts';
 export * from './invite-store.ts';
 export * from './engagement-source.ts';
+export * from './search-index.ts';
 
 export const NO_EVENTS: EventSink = { publish: async () => {} };
 
