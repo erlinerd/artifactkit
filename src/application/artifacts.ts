@@ -3,7 +3,7 @@
  * port, publish events. No storage technology, no HTTP, no framework is knowable from here.
  */
 
-import { Artifact, asArtifactId, bodyKey, type ArtifactEvent, type ArtifactMeta } from '../domain/artifact/artifact.ts';
+import { Artifact, asArtifactId, bodyKey, type ArtifactEvent, type ArtifactId, type ArtifactMeta } from '../domain/artifact/artifact.ts';
 import { decodeBase64Url, encodeBase64Url } from '../domain/base64url.ts';
 import { DomainError, conflict, forbidden, notFound, invalid, type DomainErrorCode } from '../domain/errors.ts';
 import { DEFAULT_LIMITS, type Limits } from '../domain/policy/contract.ts';
@@ -323,7 +323,7 @@ export async function serveArtifact(
   if (request.kind === 'share') {
     const id = await deps.store.resolveShare(request.token);
     if (!id) throw notFound('Unknown or revoked share link');
-    const artifact = await load(deps, id);
+    const artifact = await loadForServing(deps, id);
     if (artifact.meta.shareToken !== request.token) throw notFound('Unknown or revoked share link');
     const access = (await deps.access?.get(artifact.id))?.settings ?? DEFAULT_ACCESS;
     if (!accessFor({ owner: artifact.owner, validLink: true, identity: {}, settings: access }).view) throw forbidden('Open this artifact in the authenticated viewer');
@@ -334,7 +334,7 @@ export async function serveArtifact(
   if (!claims || claims.id !== request.id || claims.exp < options.nowSeconds) {
     throw forbidden('This view link is not valid or has expired; reload the artifact page');
   }
-  const artifact = await load(deps, request.id);
+  const artifact = await loadForServing(deps, request.id);
   if (claims.share) {
     const policy = await deps.access?.get(artifact.id);
     if (artifact.meta.shareToken !== claims.share.token || await deps.store.resolveShare(claims.share.token) !== artifact.id || (policy?.rev ?? null) !== claims.share.accessRev) throw forbidden('This share link or its permissions changed; reload the viewer');
@@ -342,9 +342,44 @@ export async function serveArtifact(
   return served(deps, artifact, request.version, options.frameAncestors, 'private, no-store', claims.share ? 'share' : 'staff', record, claims.share ? { viewerKey: claims.share.viewerKey ?? options.analytics?.viewerKey ?? '', visitId: claims.share.visitId ?? options.analytics?.visitId ?? '' } : undefined);
 }
 
+/**
+ * What a serve actually needs: the metadata plus the ability to resolve one version's body.
+ *
+ * Serving is a projection, not an aggregate mutation. Rebuilding the whole `Artifact` (`load`) reads
+ * every version body, so a page with twenty versions cost twenty fetches per view; a serve wants the
+ * metadata and exactly the version it renders. Writes still go through `load`, because a mutation
+ * needs the aggregate it is changing.
+ */
+interface ServingArtifact {
+  readonly id: ArtifactId;
+  readonly owner: string;
+  readonly version: number;
+  readonly meta: ArtifactMeta;
+  htmlAt(version?: number): Promise<string>;
+}
+
+/** Metadata first, then only the requested version's body — lazily, at render time. */
+async function loadForServing(deps: Deps, id: string): Promise<ServingArtifact> {
+  const parsed = asArtifactId(id);
+  const meta = await getArtifactMeta(deps, parsed);
+  return {
+    id: meta.id,
+    owner: meta.owner,
+    version: meta.version,
+    meta,
+    async htmlAt(requestedVersion?: number): Promise<string> {
+      const version = requestedVersion ?? meta.version;
+      if (!meta.versions.some((entry) => entry.version === version)) throw notFound('No such artifact version', { id, version });
+      const html = await deps.bodies.get(bodyKey(parsed, version));
+      if (html === null) throw notFound('Artifact body is missing', { id, version });
+      return html;
+    },
+  };
+}
+
 async function served(
   deps: Deps,
-  artifact: Artifact,
+  artifact: ServingArtifact,
   version: number | undefined,
   frameAncestors: readonly string[],
   cacheControl: string,
@@ -353,7 +388,7 @@ async function served(
   analytics?: { viewerKey: string; visitId: string },
 ): Promise<ServedArtifact> {
   // Resolve the body first: an unknown `?v=` is a 404, not a view of something that was never served.
-  const html = artifact.htmlAt(version);
+  const html = await artifact.htmlAt(version);
   const servedVersion = version ?? artifact.version;
   if (record && channel === 'share' && analytics?.viewerKey && analytics.visitId && deps.analytics) {
     try { await deps.analytics.recordView({ artifactId: artifact.id, version: servedVersion, at: deps.runtime.now().toISOString(), ...analytics }); }

@@ -99,9 +99,11 @@ orphan body is garbage the next publish overwrites.
 body → conditional metadata write → events. If the store has no compare-and-set, the whole
 read-modify-write runs inside the optional `Lock` port.
 
-`serveArtifact`: resolve the route (view token or share token) → load → return body plus the CSP
-built from the same `Limits` the validator used. The HTTP adapter adds `no-store` for staff views and
-a 60-second private cache for share links, so revocation takes effect within a minute.
+`serveArtifact`: resolve the route (view token or share token) → read the metadata and the single
+version's body being served → return that body plus the CSP built from the same `Limits` the validator
+used. A serve is a projection, not a `load`: it never rebuilds the version history, so a page with
+twenty versions costs one body read per view, not twenty. The HTTP adapter adds `no-store` for staff
+views and a 60-second private cache for share links, so revocation takes effect within a minute.
 
 ## Postgres adapter
 
