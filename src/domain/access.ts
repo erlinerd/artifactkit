@@ -35,6 +35,25 @@ export function normaliseAccess(value: unknown): AccessSettings {
   if (new Set(grants.map(g => g.email)).size !== grants.length) throw invalid('Each email may have only one grant');
   return { linkRole: v.linkRole as AccessRole | null, verifiedEmailComments: v.verifiedEmailComments as boolean, requireVerifiedEmail: v.requireVerifiedEmail as boolean, captureLeads: v.captureLeads as boolean, grants };
 }
+/**
+ * Add or replace one named grant without changing how other readers get in.
+ * A live link already has viewer access before the first settings write. A private
+ * artifact stays restricted, and explicit settings always take precedence.
+ */
+export function withEmailGrant(input: {
+  settings: AccessSettings | null;
+  hasShareLink: boolean;
+  email: string;
+  role: AccessRole;
+}): AccessSettings {
+  const settings = input.settings
+    ? readAccess(input.settings)
+    : input.hasShareLink ? DEFAULT_ACCESS : { ...DEFAULT_ACCESS, linkRole: null, requireVerifiedEmail: true };
+  const email = input.email.trim().toLowerCase();
+  const grants = settings.grants.filter((grant) => grant.email !== email);
+  return normaliseAccess({ ...settings, grants: [...grants, { email, role: input.role }] });
+}
+
 /** The level a role holds. `commenter` and `viewer` both hold `view`; commenting is a permission, not a level. */
 export const levelOfRole = (r: AccessRole): Level => (r === 'editor' ? 'admin' : r === 'contributor' ? 'interact' : 'view');
 

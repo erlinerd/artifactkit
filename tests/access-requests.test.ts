@@ -12,6 +12,8 @@ import { createApiHandler } from '../src/http/api.ts';
 import { bearerAuth } from '../src/mcp/auth.ts';
 import { createMemoryMessageSender } from '../src/adapters/message/memory.ts';
 import { createMemoryAccessRequestStore } from '../src/adapters/memory/access-requests.ts';
+import { shareArtifact } from '../src/application/artifacts.ts';
+import { createArtifactHandler } from '../src/http/handler.ts';
 import { requestAccess } from '../src/application/access-requests.ts';
 import { memoryHarness, PAGE } from './helpers.ts';
 
@@ -139,3 +141,44 @@ test('the request list is owner-scoped', async () => {
   const theirs = await call('GET', `/api/artifacts/${id}/access/requests`, undefined, 'tok-priya');
   assert.equal(theirs.status, 403);
 });
+
+for (const mode of ['ordinary', 'password', 'restricted', 'private'] as const) {
+  test(`first approval preserves ${mode} access`, async () => {
+    const { call, id, deps } = await api();
+    const email = 'reader@example.test';
+    const password = 'only for this test';
+    const share = mode === 'private' ? null : await shareArtifact(deps, {
+      id, by: 'sean', ...(mode === 'password' ? { password } : {}),
+    });
+    if (mode === 'restricted') {
+      const saved = await call('PUT', `/api/artifacts/${id}/access`, { expectRev: null, settings: closedLink });
+      assert.equal(saved.status, 200);
+    }
+    await requestAccess(deps, { id, email, notify: 'owner@example.test', transaction: 't' });
+    const approved = await call('POST', `/api/artifacts/${id}/access/requests/approve`, { email, role: 'commenter' });
+    assert.equal(approved.status, 200);
+    const stored = await deps.access!.get(id as never);
+    assert.deepEqual(stored?.settings.grants, [{ email, role: 'commenter' }]);
+    if (!share) {
+      assert.equal(stored?.settings.linkRole, null);
+      assert.equal(stored?.settings.requireVerifiedEmail, true);
+      return;
+    }
+
+    const serve = createArtifactHandler({ deps, artifactsHost: 'artifacts.test', frameAncestors: [] });
+    const url = new URL(`https://artifacts.test/s/${share.token}`);
+    let page = await serve(new Request(url));
+    if (mode === 'restricted') {
+      assert.equal(page.status, 403);
+      return;
+    }
+    if (mode === 'password') {
+      assert.match(await page.text(), /name="password"/);
+      const unlock = await serve(new Request(url, { method: 'POST', body: new URLSearchParams({ password }) }));
+      assert.equal(unlock.status, 303);
+      page = await serve(new Request(new URL(unlock.headers.get('Location')!, url)));
+    }
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /Hello/);
+  });
+}

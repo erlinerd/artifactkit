@@ -12,7 +12,7 @@
  */
 
 import { invalid, notFound } from '../domain/errors.ts';
-import { ACCESS_ROLES, type AccessRole, readAccess } from '../domain/access.ts';
+import { ACCESS_ROLES, type AccessRole, readAccess, withEmailGrant } from '../domain/access.ts';
 import type { MessageSender } from '../ports/index.ts';
 import type { Deps } from './artifacts.ts';
 
@@ -121,15 +121,13 @@ export async function approveAccessRequest(
   let written = false;
   for (let attempt = 0; attempt < 2 && !written; attempt += 1) {
     const current = await deps.access.get(meta.id);
-    const now = deps.runtime.now().toISOString();
-    const settings = current
-      ? readAccess(current.settings)
-      : { linkRole: null, verifiedEmailComments: false, requireVerifiedEmail: true, captureLeads: false, grants: [] };
-    const grants = [
-      ...settings.grants.filter((grant) => grant.email !== email),
-      { email, role: input.role },
-    ];
-    written = await deps.access.put(meta.id, { ...settings, grants }, current ? current.rev : null);
+    const settings = withEmailGrant({
+      settings: current?.settings ?? null,
+      hasShareLink: Boolean(meta.shareToken),
+      email,
+      role: input.role,
+    });
+    written = await deps.access.put(meta.id, settings, current ? current.rev : null);
   }
   if (!written) throw invalid('Access settings kept changing; try again');
 
