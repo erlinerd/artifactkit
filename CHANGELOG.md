@@ -1,5 +1,70 @@
 # @artifactkitdev/core
 
+## 0.7.0
+
+### Minor Changes
+
+- 4c5c1c0: Invites and engagement (ADR 0009): record who was invited with a keyed digest of the mailed credential,
+  attribute reads to that invite from the credential itself, and receive a provider's opened/clicked events
+  through a verified `EngagementSource` rather than a bespoke webhook handler.
+  
+  - `InviteStore` port, with memory and Postgres implementations; `invites` on `Deps`.
+  - `POST /api/artifacts/{id}/invites` invites one person with an optional note (24h default TTL, grant
+    checked first), `GET` lists who was invited and what happened.
+  - `POST /api/inbound/engagement/{provider}` accepts a signed provider callback before authentication.
+  - `createBrewWebhookClient` (register/list/remove the endpoint) and `createBrewEngagementSource` (verify
+    HMAC-SHA256 over the raw body, normalise `email.opened` / `email.clicked`) in
+    `@artifactkitdev/core/adapters/message`.
+  - The reference HTTP host records a read on every `GET /v/` when `deps.invites` is present, best-effort.
+- a43f60b: Search gains a bring-your-own index, a per-artifact history summary, and a higher single-artifact
+  ceiling. All additive: no tool, argument, route or existing response field changed shape.
+  
+  - `SearchIndex` (`Deps.search`) lets a host supply its own algorithm. The adapter is asked for
+    candidate `{ artifactId, version }` pairs only; the use case still reads the bodies, enforces
+    ownership and every bound, matches the text and cuts the snippet, so "a snippet is never markup"
+    has one implementation. `null` means "fall back to the store scan", and `createScanSearchIndex()`
+    is that default path, exported alongside the other adapters. The corpus stays the store's — never a
+    second copy.
+  - A single-artifact search now returns `history: { firstVersion, lastVersion, versions,
+    presentInLatest }`, computed from matches already found (no extra reads). Absent for a
+    cross-artifact search and absent when nothing matched.
+  - The match ceiling is 200 instead of 50 when `artifactId` names one artifact, because
+    `DEFAULT_LIMITS` caps an artifact at 64 edits and 64 versions is its whole corpus. The declared
+    `limit` maximum rises to 200 on both surfaces; across artifacts 51 still clamps to 50.
+  - New `npm run test:mutation` gate: an explicit table of deliberate breaks applied to a temp copy of
+    the tree and run against `tests/search.test.ts`, reported KILLED/SURVIVED, non-zero if any survives.
+- c256333: Share links can take a passphrase. `artifact_share({ password })`, `POST /api/artifacts/{id}/share { password }`
+  and `artifactkit share <id> --password …` set 4-128 characters; the link then serves a password page until
+  the visitor enters it and carries an `?k=` proof (12 h, re-keyed when the password changes) instead of a
+  cookie. Only a PBKDF2-SHA256 hash is stored (`artifact_meta.share_password_hash`), `""` removes the
+  passphrase, a rotation keeps it, and `unshare` drops it. Setting or clearing it emits
+  `artifact.share.protected`; metadata responses report `passwordProtected`. Postgres and Supabase needed a
+  column and Supabase a schema version bump (`artifactkit_schema_version()` is now 3), because an older
+  write function would store the share without the passphrase and leave the link open.
+- ca65e48: Search across every version you own: the `artifact_search` MCP tool and `GET /api/artifacts/search`.
+  
+  Loose text is the whole contract — every whitespace-separated term must appear, case-insensitively,
+  and matching is linear and exact. One result per matching version with a plain-text snippet, and hard
+  bounds (50 artifacts, 200 versions, 4 MB of HTML, 50 matches) reported through `scanned.truncated`.
+  There is no regex mode: a user-supplied pattern cannot be bounded in this runtime, so a `mode` other
+  than `"text"` is refused rather than silently downgraded. Additive: no existing tool, argument or
+  response shape changed.
+
+### Patch Changes
+
+- a5c783d: Serving reads one body, not the whole version history.
+  
+  `serveArtifact` rebuilt the `Artifact` aggregate before rendering, so `load()` fetched every version
+  body: a page with twenty versions cost twenty body reads per view — on every share link, staff view
+  token and rendered route, including the hosted tier. A serve is a projection, not a mutation: it now
+  reads the metadata and then exactly the body for the version being served. Behaviour is unchanged —
+  share-token revocation, expired view tokens, `accessRev` matching, `?v=` selection, `artifact.viewed`,
+  cache headers and the review preview are all untouched — and the unknown-version (`not_found`) and
+  missing-body (`Artifact body is missing`) refusals still fire before anything is recorded.
+  
+  Downstream hosts patching the built `dist/` to do this (lefthook.com's
+  `@artifactkitdev__core@0.6.0.patch`) can delete that patch.
+
 ## 0.6.1
 
 ### Patch Changes
