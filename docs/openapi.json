@@ -352,6 +352,168 @@
         }
       }
     },
+    "/api/artifacts/search": {
+      "get": {
+        "tags": [
+          "artifacts"
+        ],
+        "summary": "Search the text of every version you own",
+        "description": "Walks your artifacts and reads every version, newest version first within each artifact — matches are grouped per artifact, not globally sorted. Matches the readable text of each page; script, style, template, noscript and svg contents are never searched. Every whitespace-separated term must appear, case-insensitively, and matching is linear and exact. Regex mode is not available: a user-supplied pattern cannot be bounded in this runtime, so a non-\"text\" mode parameter is refused. Bounded to 50 artifacts, 200 versions, 4 MB of HTML and 50 matches; truncated says a bound stopped the walk. One result per matching version, with a plain-text snippet of at most 160 characters. No ranking.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Text to find"
+          },
+          {
+            "name": "artifactId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Search one artifact; it must be yours"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One entry per matching version; grouped per artifact, newest version first within each",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "matches",
+                    "scanned"
+                  ],
+                  "properties": {
+                    "matches": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "artifactId",
+                          "title",
+                          "version",
+                          "createdAt",
+                          "snippet"
+                        ],
+                        "properties": {
+                          "artifactId": {
+                            "type": "string",
+                            "example": "art_1kqp2bqzrq3kcpqu"
+                          },
+                          "title": {
+                            "type": "string",
+                            "example": "Q1 plan"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "example": 2
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "snippet": {
+                            "type": "string",
+                            "description": "Plain text around the first match, never HTML"
+                          }
+                        }
+                      }
+                    },
+                    "scanned": {
+                      "type": "object",
+                      "required": [
+                        "artifacts",
+                        "versions",
+                        "truncated"
+                      ],
+                      "properties": {
+                        "artifacts": {
+                          "type": "integer"
+                        },
+                        "versions": {
+                          "type": "integer"
+                        },
+                        "truncated": {
+                          "type": "boolean",
+                          "description": "A bound stopped the walk before the store ended"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not your artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No artifact with that artifactId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed — search is GET only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/artifacts/{id}": {
       "parameters": [
         {

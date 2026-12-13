@@ -4,6 +4,7 @@
  *
  *   POST   /api/artifacts                     publish
  *   GET    /api/artifacts                     list (owner-scoped)
+ *   GET    /api/artifacts/search?q=…          search every version's text
  *   GET    /api/artifacts/:id[?version]       read
  *   PATCH  /api/artifacts/:id                 update (expectedVersion required)
  *   DELETE /api/artifacts/:id                 delete
@@ -34,6 +35,7 @@ import { applyEngagement, listInvites, sendInvite } from '../application/invites
 import { approveAccessRequest, denyAccessRequest } from '../application/access-requests.ts';
 import { listThreads, openThread, replyToThread, setThreadStatus } from '../application/comments.ts';
 import { createStateService } from '../application/state.ts';
+import { searchVersions, REGEX_UNSUPPORTED } from '../application/search.ts';
 import { asArtifactId } from '../domain/artifact/artifact.ts';
 import { DEFAULT_LIMITS } from '../domain/policy/contract.ts';
 import { DomainError } from '../domain/errors.ts';
@@ -72,6 +74,7 @@ const ROUTES = [
   { method: 'HEAD', path: '/api/contract', summary: 'Check the publishing contract' },
   { method: 'POST', path: '/api/artifacts', summary: 'Publish an artifact' },
   { method: 'GET', path: '/api/artifacts', summary: 'List your artifacts' },
+  { method: 'GET', path: '/api/artifacts/search', summary: 'Search the text of every version you own' },
   { method: 'GET', path: '/api/artifacts/{id}', summary: 'Read an artifact' },
   { method: 'PATCH', path: '/api/artifacts/{id}', summary: 'Add a version' },
   { method: 'DELETE', path: '/api/artifacts/{id}', summary: 'Delete an artifact' },
@@ -212,6 +215,27 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
           const metas = await listArtifacts(deps, principal.id, limit);
           return json({ artifacts: metas.map((m) => view(m, base)) });
         }
+      }
+
+      /**
+       * Search across versions. `q` is the text; every other parameter narrows the walk. Same shape as
+       * the MCP tool, so the two surfaces cannot drift.
+       */
+      if (path === '/api/artifacts/search') {
+        if (method !== 'GET') return fail(405, 'method_not_allowed', 'GET only');
+        const mode = url.searchParams.get('mode');
+        // Old clients may still send mode; a silent downgrade hides the regression, so refute it.
+        if (mode !== null && mode !== 'text') return fail(400, 'invalid', REGEX_UNSUPPORTED);
+        // The application validates query, artifactId and limit, so both surfaces say the same words.
+        const limitParam = url.searchParams.get('limit');
+        const limit = limitParam === null ? undefined : Number(limitParam);
+        const artifactId = url.searchParams.get('artifactId');
+        return json(await searchVersions(deps, {
+          owner: principal.id,
+          query: url.searchParams.get('q') ?? '',
+          ...(artifactId === null ? {} : { artifactId }),
+          ...(limit === undefined ? {} : { limit }),
+        }));
       }
 
       /**

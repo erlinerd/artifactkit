@@ -242,6 +242,39 @@ GET /api/artifacts/art_…/events?after=812&wait=25
 value), and comments. Memory, filesystem and Postgres adapters; Postgres is the only one safe across
 processes. See [`docs/activity.md`](docs/activity.md).
 
+## Search across versions
+
+The current version is what a link shows, but the text you want is often in one that is no longer
+current — the pricing paragraph you deleted, the date you changed. Search reads every version you own:
+
+```
+GET /api/artifacts/search?q=March
+→ { "matches": [ { "artifactId": "art_…", "title": "Q1 plan", "version": 1,
+                   "createdAt": "2026-02-03T11:04:00.000Z",
+                   "snippet": "Q1 plan Three bets, one deadline. Why this matters now Renewal motion lands in March. What we ship Partner directory, then the migration guide." } ],
+    "scanned": { "artifacts": 1, "versions": 2, "truncated": false } }
+```
+
+That is the demo's own call: `npm run demo` publishes v1, changes “March” to “April” in v2, and then
+finds the old text in v1.
+
+The same call is the `artifact_search` MCP tool (`{ query, artifactId?, limit? }`). Text search is
+linear and exact: split the query on whitespace, and a version matches when every term appears in it,
+case-insensitively. One result per matching version — the question is "which versions have this", not
+"how many times". The snippet is the page reduced to readable text (no tags, no `script` or `style`
+contents, entities decoded but angle brackets kept escaped), at most 160 characters around the first
+match. Results are grouped per artifact, and versions are newest first within each artifact.
+
+There is no regex mode: a user-supplied pattern cannot be bounded in V8, so a request that still sends
+`mode` other than `"text"` is refused with `invalid` rather than silently downgraded. A host that wants
+fancier matching brings its own search adapter — a `SearchIndex` port is the next addition.
+
+Bounds are the same in both surfaces — 50 artifacts, 200 versions, 4 MB of HTML, 50 matches — and
+`scanned.truncated` is true whenever a bound, not the store, ended the results. Narrow with
+`artifactId` (it must be yours: an unknown id is `not_found`, another owner's is `forbidden`). No
+ranking, no index, no embeddings: an embedding needs an API key, and this kernel runs with no account
+and no secrets.
+
 ## Webhooks
 
 Subscribe to events and get a signed POST per delivery — or point the same subscription at Svix and
@@ -260,7 +293,8 @@ failures. Delivery is a port: `createInProcessSender()` by default,
 
 ## Three surfaces
 
-- **MCP** — seven tools, mountable in any MCP server (below).
+- **MCP** — twenty tools, mountable in any MCP server (below). A connection with `artifacts:read`
+  can list, open and search artifacts your account can access.
 - **REST** — the same use cases behind `/api/artifacts`, documented by an OpenAPI 3.1 document at
   `/openapi.json` and rendered with Scalar at `/docs`. `npm run openapi` writes `docs/openapi.json`.
 - **CLI** — `npx --package=@artifactkitdev/core artifactkit publish ./q1.html --title "Q1 plan"`, plus `update`, `list`, `get`,

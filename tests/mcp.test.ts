@@ -38,6 +38,7 @@ test('the tool surface is exactly the documented set', async () => {
     'artifact_list',
     'artifact_publish',
     'artifact_review',
+    'artifact_search',
     'artifact_share',
     'artifact_state_get',
     'artifact_state_list',
@@ -134,7 +135,7 @@ test('registerArtifactTools mounts on both SDK generations', async () => {
     deps,
     { auth: anonymousAuth('sean') },
   );
-  assert.equal(modern.length, 19);
+  assert.equal(modern.length, 20);
   assert.deepEqual(modern, legacy);
 });
 

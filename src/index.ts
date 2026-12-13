@@ -7,6 +7,7 @@ export * from './domain/policy/csp.ts';
 export * from './domain/policy/fragment.ts';
 export * from './ports/index.ts';
 export * from './application/artifacts.ts';
+export * from './application/search.ts';
 export * from './application/gate.ts';
 export * from './application/comments.ts';
 export { createEventService, type ActivityReader, type EventService } from './application/events.ts';
