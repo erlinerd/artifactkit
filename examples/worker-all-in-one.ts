@@ -43,6 +43,7 @@ export interface Env {
   readonly RESEND_API_KEY?: string;
   readonly RESEND_FROM?: string;
   readonly RESEND_WEBHOOK_SECRET?: string;
+  readonly BLOBS?: R2BucketLike;
 }
 
 const PROTOCOL_VERSION = '2025-06-18';
@@ -67,23 +68,33 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
 // metadata; the fake used by tests only needs the artifact adapter's slice.
 // ---------------------------------------------------------------------------
 
-interface BlobKV {
-  getWithMetadata(key: string, type: 'arrayBuffer'): Promise<{
-    value: ArrayBuffer | null;
-    metadata: Record<string, unknown> | null;
-  }>;
-  put(key: string, value: ArrayBuffer, metadata?: Record<string, unknown>): Promise<void>;
+/**
+ * Blob storage on an R2 bucket binding (BLOBS). R2 gives native content-type via
+ * httpMetadata, no 25 MiB KV ceiling, and its own dashboard for browsing. Object key
+ * is the blob id itself; the bucket is dedicated, so no prefix.
+ */
+interface R2BucketLike {
+  get(key: string, options?: { type?: 'arrayBuffer' }): Promise<{
+    body: ArrayBuffer;
+    httpMetadata?: { contentType?: string };
+    size: number;
+  } | null>;
+  put(key: string, value: ArrayBuffer, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
   delete(key: string): Promise<void>;
-  list(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<{
-    keys: { name: string; metadata?: Record<string, unknown> }[];
-    list_complete: boolean;
+  list(options?: { prefix?: string; cursor?: string }): Promise<{
+    objects: { key: string; size: number; httpMetadata?: { contentType?: string } }[];
+    truncated: boolean;
     cursor?: string;
   }>;
 }
 
+const blobStoreOf = (env: Env): R2BucketLike => {
+  if (!env.BLOBS) throw new Error('R2 bucket binding BLOBS is missing: add an r2_buckets entry to wrangler.erli.jsonc');
+  return env.BLOBS;
+};
+
 const MAX_BLOB_BYTES = 20 * 1024 * 1024;
 const MAX_MCP_BLOB_BYTES = 2 * 1024 * 1024;
-const blobKey = (id: string) => `blob/${id}`;
 const blobIdOk = (id: string) => /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(id);
 
 const BLOB_TOOLS: readonly ToolSpec[] = [
@@ -128,7 +139,7 @@ async function blobToolCall(
   auth: AuthPolicy,
   context: AuthContext,
 ): Promise<ToolResult> {
-  const kv = env.ARTIFACTS as unknown as BlobKV;
+  const kv = blobStoreOf(env);
   switch (name) {
     case 'artifact_blob_put': {
       await auth.authenticate(context);
@@ -140,18 +151,16 @@ async function blobToolCall(
         throw new Error(`asset is ${buf.byteLength} bytes; MCP path caps at ${MAX_MCP_BLOB_BYTES} - use PUT /_blob/${id} with the bearer token`);
       }
       const contentType = typeof args.contentType === 'string' && args.contentType ? args.contentType : 'application/octet-stream';
-      await kv.put(blobKey(id), buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), {
-        metadata: { contentType, size: buf.byteLength },
-      });
+      await kv.put(id, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), { httpMetadata: { contentType } });
       return okResult({ id, url: `/_blob/${id}`, bytes: buf.byteLength, contentType });
     }
     case 'artifact_blob_list': {
       await auth.authenticate(context);
-      const page = await kv.list({ prefix: 'blob/' });
-      const items = page.keys.map((k) => ({
-        id: k.name.slice('blob/'.length),
-        contentType: (k.metadata?.contentType as string | undefined) ?? 'application/octet-stream',
-        bytes: (k.metadata?.size as number | undefined) ?? null,
+      const page = await kv.list({});
+      const items = page.objects.map((o) => ({
+        id: o.key,
+        contentType: o.httpMetadata?.contentType ?? 'application/octet-stream',
+        bytes: o.size,
       }));
       return okResult({ count: items.length, items });
     }
@@ -159,7 +168,7 @@ async function blobToolCall(
       await auth.authenticate(context);
       const id = typeof args.id === 'string' ? args.id : '';
       if (!blobIdOk(id)) throw new Error(`invalid blob id "${id}"`);
-      await kv.delete(blobKey(id));
+      await kv.delete(id);
       return okResult({ deleted: id });
     }
     default:
@@ -180,12 +189,12 @@ async function requireBearer(env: Env, request: Request): Promise<Response | nul
 
 async function handleBlob(request: Request, env: Env, id: string): Promise<Response> {
   if (!blobIdOk(id)) return json({ error: 'invalid blob id' }, 400);
-  const kv = env.ARTIFACTS as unknown as BlobKV;
+  const kv = blobStoreOf(env);
   if (request.method === 'GET' || request.method === 'HEAD') {
-    const { value, metadata } = await kv.getWithMetadata(blobKey(id), 'arrayBuffer');
-    if (!value) return new Response('blob not found\n', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
-    const contentType = (metadata?.contentType as string | undefined) ?? 'application/octet-stream';
-    return new Response(value, {
+    const obj = await kv.get(id, { type: 'arrayBuffer' });
+    if (!obj) return new Response('blob not found\n', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    const contentType = obj.httpMetadata?.contentType ?? 'application/octet-stream';
+    return new Response(obj.body, {
       headers: { 'content-type': contentType, 'cache-control': 'public, max-age=3600' },
     });
   }
@@ -198,13 +207,13 @@ async function handleBlob(request: Request, env: Env, id: string): Promise<Respo
     }
     const rawType = request.headers.get('content-type')?.split(';')[0]?.trim();
     const contentType = rawType || request.headers.get('x-content-type') || 'application/octet-stream';
-    await kv.put(blobKey(id), buf, { metadata: { contentType, size: buf.byteLength } });
+    await kv.put(id, buf, { httpMetadata: { contentType } });
     return json({ ok: true, id, url: `/_blob/${id}`, bytes: buf.byteLength, contentType });
   }
   if (request.method === 'DELETE') {
     const denied = await requireBearer(env, request);
     if (denied) return denied;
-    await kv.delete(blobKey(id));
+    await kv.delete(id);
     return json({ ok: true, deleted: id });
   }
   return json({ error: 'method not allowed' }, 405, { allow: 'GET, PUT, DELETE' });
@@ -214,25 +223,16 @@ async function handleBlob(request: Request, env: Env, id: string): Promise<Respo
 async function handleBlobList(request: Request, env: Env): Promise<Response> {
   const denied = await requireBearer(env, request);
   if (denied) return denied;
-  const kv = env.ARTIFACTS as unknown as BlobKV;
-  const page = await kv.list({ prefix: 'blob/' });
-  const files = [];
-  let cursor = page.list_complete ? undefined : page.cursor;
-  for (const entry of page.keys) {
-    const id = entry.name.slice('blob/'.length);
-    const metadata = (entry.metadata ?? {}) as { contentType?: string; size?: number };
-    files.push({ id, url: `/_blob/${id}`, contentType: metadata.contentType ?? 'application/octet-stream', bytes: metadata.size ?? 0 });
-  }
-  // The list call above can return more pages; walk them (bounded, KV free tier listings are small).
-  for (let guard = 0; guard < 20 && cursor; guard += 1) {
-    const next = await kv.list({ prefix: 'blob/', cursor });
-    for (const entry of next.keys) {
-      const id = entry.name.slice('blob/'.length);
-      const metadata = (entry.metadata ?? {}) as { contentType?: string; size?: number };
-      files.push({ id, url: `/_blob/${id}`, contentType: metadata.contentType ?? 'application/octet-stream', bytes: metadata.size ?? 0 });
+  const kv = blobStoreOf(env);
+  const files: { id: string; url: string; contentType: string; bytes: number }[] = [];
+  let cursor: string | undefined;
+  for (let guard = 0; guard < 100; guard += 1) {
+    const page = await kv.list(cursor ? { cursor } : {});
+    for (const obj of page.objects) {
+      files.push({ id: obj.key, url: `/_blob/${obj.key}`, contentType: obj.httpMetadata?.contentType ?? 'application/octet-stream', bytes: obj.size });
     }
-    if (next.list_complete) break;
-    cursor = next.cursor;
+    if (!page.truncated) break;
+    cursor = page.cursor;
   }
   files.sort((a, b) => a.id.localeCompare(b.id));
   return json({ files, count: files.length });
