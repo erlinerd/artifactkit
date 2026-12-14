@@ -1,5 +1,10 @@
 # The public demo
 
+> **Status: code, not a running service.** `demo.artifactkit.dev` is not serving today — DNS for that
+> hostname points at an unrelated host and its certificate does not cover the name, so every request
+> fails before reaching a worker. The worker below (`examples/demo-worker.ts`, `wrangler.demo.jsonc`)
+> is in the repo and deployable; the curl snippets assume you have deployed it to that hostname.
+
 `demo.artifactkit.dev` is a trial, not a tier: a stranger (or their agent) can get a token, publish
 one artifact, and look at it. Everything about it is chosen to make abuse boring rather than to be
 generous.

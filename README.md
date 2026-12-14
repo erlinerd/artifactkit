@@ -23,7 +23,7 @@ without touching the domain.
 nvm use           # Node from .nvmrc (^22.22.2 || ^24.15.0 || >=26); Node 23 crashes jsdom before tests run
 npm install
 npm test          # 1000+ tests: domain, policies, MCP surface, http, and a conformance suite
-npm run demo      # http://localhost:8788 — publish, share, serve, no cloud account
+npm run demo      # serves on :8788, prints a share link — publish, share, serve, no cloud account
 ```
 
 ## What it guarantees
@@ -164,16 +164,21 @@ Postgres one is in `docs/architecture.md`.
 
 ## Try it
 
-`demo.artifactkit.dev` issues a token for one artifact, seven days, no account:
+Two paths, neither of which needs an account. **In a checkout**, the example host runs on in-memory
+storage and development auth (Node version in `.nvmrc`):
 
 ```bash
-curl -X POST https://demo.artifactkit.dev/api/demo/token -H 'content-type: application/json' -d '{}'
-curl -X POST https://demo.artifactkit.dev/api/demo/publish \
-  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"title":"Hello","html":"<!doctype html><html><body><h1>Hi</h1></body></html>"}'
+git clone https://github.com/lefthookhq/artifactkit.git && cd artifactkit
+npm ci && npm run demo        # serves on :8788 and prints a share link; /docs is the live API reference
 ```
 
-`docs/demo.md` is the abuse model behind those numbers, and how to attach MCP to the same worker.
+**With no checkout**, [`docs/minimal-mounts.md`](docs/minimal-mounts.md) has two complete hosts — a
+Node service and a Python sidecar — that import the published package and run from an empty directory.
+
+The hosted trial (`demo.artifactkit.dev`, one artifact, seven days, no account) is code in this repo —
+`examples/demo-worker.ts` and `wrangler.demo.jsonc` — not a service we currently run: it is **not
+serving at that hostname today**. Deploy your own with `npx wrangler deploy -c wrangler.demo.jsonc`;
+`docs/demo.md` has the limits and the abuse model behind them.
 
 ## Minimal mounts
 
