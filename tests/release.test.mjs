@@ -61,6 +61,23 @@ test('registry verification retries transient reads but fails closed on forbidde
   assert.equal(forbidden.calls.length, 1);
 });
 
+test('a publish is not verified until the attestation document itself is readable', async () => {
+  // Reproduces the 0.9.0 publish: the packument advertised the attestation URL
+  // at once, but `npm audit signatures` got 404 from that URL eight seconds
+  // later. Verification must wait for the document, not the pointer to it.
+  const fixture = registryFixture((url, time) => {
+    if (url.endsWith('/-/attestations/test')) return time < 120_000 ? jsonResponse({}, 404) : jsonResponse({ attestations: [] });
+    return jsonResponse(url.endsWith(published.version) ? registryMetadata() : {
+      'dist-tags': { ...beforeTags, next: published.version },
+    });
+  });
+  const result = await verifyPublication(published, beforeTags, fixture.options);
+  assert.equal(result.tags.next, published.version);
+  const attestationReads = fixture.calls.filter(({ url }) => url.endsWith('/-/attestations/test'));
+  assert(attestationReads.length >= 12, 'verification must keep reading until the document resolves');
+  assert(attestationReads.every(({ request }) => !request.method && request.cache === 'no-store'));
+});
+
 test('registry verification rejects integrity, version and provenance host mismatches immediately', async () => {
   for (const [metadata, message] of [
     [{ ...registryMetadata(), version: 'other' }, /Unexpected registry version/],

@@ -45,7 +45,13 @@ export async function verifyPublication(release, before, {
             // rejects deleting it. Preserve that baseline until stable graduation.
             assert.equal(tags.latest ?? null, before.latest ?? null, 'A next release must leave latest unchanged');
           }
-          if (tags[release.channel] === release.version) return { attestations: attestations.href, tags };
+          if (tags[release.channel] === release.version) {
+            // Tags can settle before the attestation document behind the URL is
+            // readable -- that is what `npm audit signatures` fetches, and a 404
+            // there failed a publish whose package was fine. Read the document
+            // itself before reporting success; only reads are retried.
+            if (await read(attestations.href)) return { attestations: attestations.href, tags };
+          }
         }
       }
     }
