@@ -26,7 +26,7 @@ import { createEventService } from '../src/application/events.ts';
 import { createWebhookService } from '../src/application/webhooks.ts';
 import { createInProcessSender } from '../src/adapters/webhook/in-process.ts';
 import { createInterest, memoryInterest } from '../src/interest/index.ts';
-import { createKvEventLog, createKvSubscriptionStore, createKvVerificationStore, createKvInviteStore, createKvAccessRequestStore } from './erli-kv-services.ts';
+import { createKvEventLog, createKvSubscriptionStore, createKvVerificationStore, createKvInviteStore, createKvAccessRequestStore, createKvAccessSettingsStore } from './erli-kv-services.ts';
 import { createResendSender } from './erli-resend-sender.ts';
 import type { Deps } from '../src/application/artifacts.ts';
 
@@ -253,6 +253,7 @@ export default {
       codes: createKvVerificationStore(rawKv),
       invites: createKvInviteStore(rawKv),
       requests: createKvAccessRequestStore(rawKv),
+      access: createKvAccessSettingsStore(rawKv),
       ...(mail ? { sender: mail } : {}),
       runtime: {
         now: () => new Date(),

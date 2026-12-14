@@ -325,3 +325,23 @@ export function createKvAccessRequestStore(kv: RawKV): AccessRequestStore {
     },
   };
 }
+
+// KV-backed AccessStore (per-artifact access settings with optimistic rev).
+export function createKvAccessSettingsStore(kv: RawKV): import('../src/ports/index.ts').AccessStore {
+  const prefix = 'aset/';
+  type Row = { readonly settings: import('../src/domain/access.ts').AccessSettings; readonly rev: number };
+  return {
+    async get(id) {
+      const raw = await kv.get(`${prefix}${id}`, 'text');
+      return raw ? (JSON.parse(raw) as Row) : null;
+    },
+    async put(id, settings, expectRev) {
+      const key = `${prefix}${id}`;
+      const raw = await kv.get(key, 'text');
+      const current = raw ? (JSON.parse(raw) as Row) : null;
+      if ((current?.rev ?? null) !== expectRev) return false;
+      await kv.put(key, JSON.stringify({ settings, rev: (current?.rev ?? 0) + 1 } satisfies Row));
+      return true;
+    },
+  };
+}
