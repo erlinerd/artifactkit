@@ -214,3 +214,11 @@ test('real Changesets supports two next releases, a stable fix merged in, and gr
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('the Changesets v2 job uses our version script and cannot publish or create tags', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /^ +version-script: npm run release:version$/m);
+  assert.match(workflow, /^ +create-github-releases: false$/m);
+  assert.match(workflow, /^ +push-git-tags: false$/m);
+  assert.doesNotMatch(workflow, /^ +(?:publish-script|publish|id-token):/m);
+});
