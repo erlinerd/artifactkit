@@ -264,3 +264,22 @@ test('static snapshot strips active and navigable content before sandboxing', ()
   assert.match(html, /<img alt="Screenshot">/);
   assert.doesNotMatch(html, /refresh|example\.test|danger|<iframe|<svg|shadowrootmode/);
 });
+
+test('artifact_share accepts an empty passphrase to remove protection without accepting short passwords', async () => {
+  const { tools: t } = await tools();
+  const spec = t.specs.find(s => s.name === 'artifact_share')!;
+  const properties = spec.inputSchema.properties as Record<string, unknown>;
+  assert.deepEqual(properties.password, {
+    type: 'string',
+    anyOf: [{ const: '' }, { minLength: 4, maxLength: 128 }],
+    description: (properties.password as { description: string }).description,
+  });
+  const { id } = payload(await t.call('artifact_publish', { title: 'Report', html: PAGE }));
+  const link = payload(await t.call('artifact_share', { id, password: 'fixture password' }));
+  assert.equal(link.passwordProtected, true);
+  assert.equal((await t.call('artifact_share', { id, password: 'abc' })).isError, true);
+  assert.equal(payload(await t.call('artifact_share', { id })).passwordProtected, true);
+  const cleared = payload(await t.call('artifact_share', { id, password: '' }));
+  assert.equal(cleared.passwordProtected, false);
+  assert.equal(cleared.shareUrl, link.shareUrl);
+});
