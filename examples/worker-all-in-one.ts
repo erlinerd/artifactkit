@@ -181,7 +181,7 @@ async function requireBearer(env: Env, request: Request): Promise<Response | nul
 async function handleBlob(request: Request, env: Env, id: string): Promise<Response> {
   if (!blobIdOk(id)) return json({ error: 'invalid blob id' }, 400);
   const kv = env.ARTIFACTS as unknown as BlobKV;
-  if (request.method === 'GET') {
+  if (request.method === 'GET' || request.method === 'HEAD') {
     const { value, metadata } = await kv.getWithMetadata(blobKey(id), 'arrayBuffer');
     if (!value) return new Response('blob not found\n', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
     const contentType = (metadata?.contentType as string | undefined) ?? 'application/octet-stream';
@@ -267,7 +267,7 @@ export default {
       invites: createKvInviteStore(rawKv),
       requests: createKvAccessRequestStore(rawKv),
       access: createKvAccessSettingsStore(rawKv),
-      caps: { docs: docStoreOverState(kv.state) },
+      caps: { docs: docStoreOverState(kv.state, { atomicConditionalWrite: false }) },
       ...(mail ? { sender: mail } : {}),
       runtime: {
         now: () => new Date(),
