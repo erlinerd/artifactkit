@@ -19,9 +19,14 @@
 
 import { createKvAdapter, type KVNamespaceLike } from '../src/adapters/cloudflare/kv.ts';
 import { webCryptoSigner, webIds } from '../src/adapters/runtime/web.ts';
-import { createArtifactHandler } from '../src/http/handler.ts';
+import { createApp } from '../src/http/app.ts';
 import { createArtifactTools, type ArtifactTools, type ToolSpec, type ToolResult } from '../src/mcp/tools.ts';
 import { authFromEnv, type AuthContext, type AuthPolicy } from '../src/mcp/auth.ts';
+import { createEventService } from '../src/application/events.ts';
+import { createWebhookService } from '../src/application/webhooks.ts';
+import { createInProcessSender } from '../src/adapters/webhook/in-process.ts';
+import { createInterest, memoryInterest } from '../src/interest/index.ts';
+import { createKvEventLog, createKvSubscriptionStore } from './erli-kv-services.ts';
 import type { Deps } from '../src/application/artifacts.ts';
 
 export interface Env {
@@ -218,15 +223,32 @@ export default {
     }
 
     const kv = createKvAdapter(env.ARTIFACTS);
+    const rawKv = { get: (k: string) => env.ARTIFACTS.get(k), put: (k: string, v: string) => env.ARTIFACTS.put(k, v), delete: (k: string) => env.ARTIFACTS.delete(k), list: (o?: { prefix?: string }) => env.ARTIFACTS.list(o) };
+    const events = createEventService({
+      log: createKvEventLog(rawKv),
+      clock: { now: () => new Date() },
+    });
+    const webhooks = createWebhookService({
+      subscriptions: createKvSubscriptionStore(rawKv),
+      log: createKvEventLog(rawKv),
+      sender: createInProcessSender(),
+      runtime: {
+        now: () => new Date(),
+        ids: webIds,
+      },
+    });
     const deps: Deps = {
       store: kv.store,
       bodies: kv.bodies,
       comments: kv.comments,
+      state: kv.state,
+      events,
+      webhooks,
       runtime: {
         now: () => new Date(),
         ids: webIds,
         signer: await webCryptoSigner(env.VIEW_SECRET),
-        events: { publish: async () => {} },
+        events,
       },
     };
 
@@ -241,12 +263,15 @@ export default {
       return handleMcpPost(request, env, tools, auth, context);
     }
 
-    const handler = createArtifactHandler({
+    const app = createApp({
       deps,
+      auth: authFromEnv({ ARTIFACTKIT_AUTH: env.ARTIFACTKIT_AUTH, ARTIFACTKIT_TOKENS: env.ARTIFACTKIT_TOKENS }),
       artifactsHost: env.ARTIFACTS_HOST ?? '',
       frameAncestors: [],
+      baseUrl: env.ARTIFACTS_HOST ? `https://${env.ARTIFACTS_HOST}` : '',
+      interest: createInterest(memoryInterest()),
     });
-    return handler(request);
+    return app(request);
   },
 };
 
