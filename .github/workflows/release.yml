@@ -33,7 +33,7 @@ jobs:
           echo "$RUNNER_TEMP/artifactkit-npm/node_modules/.bin" >> "$GITHUB_PATH"
       - run: npm ci --ignore-scripts
       # Omitting `publish` makes this a version-only action. Approve CI on its PR if held.
-      - uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1
+      - uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v1
         with:
           version: npm run release:version
           commit: 'chore: version packages'
