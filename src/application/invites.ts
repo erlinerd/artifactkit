@@ -11,6 +11,7 @@
  * digest lookup is for.
  */
 
+import { hasOpenLink } from './verification.ts';
 import { readAccess } from '../domain/access.ts';
 import { forbidden, invalid, notFound } from '../domain/errors.ts';
 import { asInstant, asRole, isViewSource, normalizeEmail, type InviteRecord } from '../domain/invite.ts';
@@ -162,8 +163,7 @@ export async function sendInvite(deps: Deps, input: SendInviteInput): Promise<In
 
   const settings = (await deps.access?.get(meta.id))?.settings;
   const grant = settings ? readAccess(settings).grants.find((entry) => entry.email === email) : undefined;
-  const linkOpen = settings?.linkRole !== null && settings?.linkRole !== undefined;
-  if (!grant && !linkOpen) throw forbidden('That address has no access to this artifact; grant it first');
+  if (!grant && !await hasOpenLink(deps, meta, settings)) throw forbidden('That address has no access to this artifact; grant it first');
   if (!deps.sender) throw forbidden('This deployment cannot send invitations');
 
   const ttlSeconds = Math.min(Math.max(input.ttlSeconds ?? DEFAULT_INVITE_TTL_SECONDS, 60 * 60), 30 * 24 * 60 * 60);

@@ -1,7 +1,7 @@
 /**
  * The visitor side of private artifacts: ask for access, or prove you were invited.
  *
- * Two forms on one page, both handled without a session — the artifact host sets no cookie of its
+ * Forms on one page, all handled without a session — the artifact host sets no cookie of its
  * own, so identity here is the address you type plus a code sent to it. That is the whole point: a
  * private artifact with no cookie answers exactly like one that does not exist, and this page is
  * only reachable when the host has already decided the visitor deserves a chance to ask.
@@ -55,8 +55,8 @@ small{color:#8a8f98;display:block;margin-top:.6rem}
   });
 }
 
-/** Both forms: type your code, or ask to be let in. */
-export function renderAccessPage(artifactTitle: string, id: string, notice?: string): Response {
+/** Offer a separate email-only form when the host supports code delivery. */
+export function renderAccessPage(artifactTitle: string, id: string, notice?: string, canResend = false): Response {
   return page(
     'This page is private',
     artifactTitle,
@@ -69,6 +69,11 @@ export function renderAccessPage(artifactTitle: string, id: string, notice?: str
   <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code">
   <button type="submit">Open the page</button>
 </form>
+${canResend ? `<form method="post" action="/a/${encodeURIComponent(id)}/code">
+  <label for="resend-email">Need a new code? Enter your invited email</label>
+  <input id="resend-email" name="email" type="email" required autocomplete="email">
+  <button type="submit">Send a new code</button>
+</form>` : ''}
 <hr>
 <form method="post" action="/a/${encodeURIComponent(id)}/request">
   <label for="remail">Not invited? Ask for access</label>
@@ -104,11 +109,12 @@ export function createAccessRoutes(deps: Deps, options: AccessPageOptions) {
       /* an unreadable artifact still gets the page: it is the ask form, not a leak */
     }
 
+    const render = (notice?: string) => renderAccessPage(title, id, notice, Boolean(options.codeTransaction));
     if (!action) {
       if (method !== 'GET' && method !== 'HEAD') return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
       return url.searchParams.get('requested') === '1'
-        ? renderAccessPage(title, id, 'Your request is in. If it is granted, the email arrives from here.')
-        : renderAccessPage(title, id);
+        ? render('Your request is in. If it is granted, the email arrives from here.')
+        : render();
     }
 
     if (method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
@@ -124,6 +130,7 @@ export function createAccessRoutes(deps: Deps, options: AccessPageOptions) {
             email,
             notify: options.notify,
             transaction: options.requestTransaction,
+            artifactUrl: `${url.origin}/a/${encodeURIComponent(id)}`,
             artifactTitle: title,
           },
           deps.sender,
@@ -135,25 +142,25 @@ export function createAccessRoutes(deps: Deps, options: AccessPageOptions) {
       return redirect(`/a/${encodeURIComponent(id)}?requested=1`);
     }
 
-    try {
-      const code = formValue(body, 'code');
-      if (options.codeTransaction && !code) {
-        // A visitor submitting an email has supplied no share credential.
-        // Only named grants allow delivery, and a submitted code must never be replaced.
-        const stored = await deps.access?.get(asArtifactId(id));
-        if (stored?.settings.grants.some((g) => g.email === email.trim().toLowerCase())) {
-          await requestCode(
-            deps,
-            { id, owner: (await deps.store.get(asArtifactId(id)))?.owner ?? '', email, transaction: options.codeTransaction, artifactTitle: title },
-            deps.sender,
-          );
-        }
-        return renderAccessPage(title, id, 'If you were invited, check your email for a code.');
+    const code = formValue(body, 'code');
+    if (options.codeTransaction && !code) {
+      try {
+        await requestCode(deps, {
+          id, owner: (await deps.store.get(asArtifactId(id)))?.owner ?? '', email,
+          namedOnly: true, transaction: options.codeTransaction, artifactTitle: title,
+          artifactUrl: `${url.origin}/a/${encodeURIComponent(id)}`,
+        }, deps.sender);
+      } catch {
+        // Same response for missing grants, unknown artifacts and delivery failures.
       }
-      const result = await checkCode(deps, { id, email, code });
-      if (!result.ok) return renderAccessPage(title, id, 'That code did not work. Check the digits, or ask again.');
+      return render('If you were invited, check your email for a code.');
+    }
+
+    try {
+      const result = await checkCode(deps, { id, email, code, namedOnly: true });
+      if (!result.ok) return render('That code did not work. Check the digits, or ask again.');
     } catch {
-      return renderAccessPage(title, id, 'That code did not work. Check the digits, or ask again.');
+      return render('That code did not work. Check the digits, or ask again.');
     }
 
     const token = await mintViewToken(deps, { id, exp: nowSeconds() + ttl });

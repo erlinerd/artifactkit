@@ -12,7 +12,8 @@ import { createApiHandler } from '../src/http/api.ts';
 import { bearerAuth } from '../src/mcp/auth.ts';
 import { createMemoryMessageSender } from '../src/adapters/message/memory.ts';
 import { createMemoryAccessRequestStore } from '../src/adapters/memory/access-requests.ts';
-import { shareArtifact } from '../src/application/artifacts.ts';
+import { createMemoryVerificationCodeStore } from '../src/adapters/memory/verification.ts';
+import { shareArtifact, unshareArtifact } from '../src/application/artifacts.ts';
 import { createArtifactHandler } from '../src/http/handler.ts';
 import { requestAccess } from '../src/application/access-requests.ts';
 import { memoryHarness, PAGE } from './helpers.ts';
@@ -21,7 +22,7 @@ async function api() {
   const harness = await memoryHarness();
   const sender = createMemoryMessageSender();
   const requests = createMemoryAccessRequestStore();
-  const deps = { ...harness.deps, sender, requests };
+  const deps = { ...harness.deps, sender, requests, codes: createMemoryVerificationCodeStore() };
   const handler = createApiHandler({
     deps,
     auth: bearerAuth({ 'tok-sean': 'sean', 'tok-priya': 'priya' }),
@@ -183,3 +184,25 @@ for (const mode of ['share first', 'invite first', 'explicit restriction'] as co
     }
   });
 }
+
+test('a future viewer role cannot issue credentials to unrelated addresses', async () => {
+  const { call, id, deps, sender } = await api();
+  const email = 'reader@example.test';
+  await requestAccess(deps, { id, email, notify: 'owner@example.test', transaction: 't' });
+  assert.equal((await call('POST', `/api/artifacts/${id}/access/requests/approve`, { email, role: 'viewer' })).status, 200);
+  const check = async (expected: number) => {
+    for (const route of ['access/codes', 'invites']) {
+      const res = await call('POST', `/api/artifacts/${id}/${route}`, { email: 'other@example.test', transaction: 'send' });
+      assert.equal(res.status, expected, route);
+    }
+  };
+  await check(403);
+  await shareArtifact(deps, { id, by: 'sean', password: 'private link' });
+  await check(403);
+  assert.equal(sender.sent.length, 0);
+  await shareArtifact(deps, { id, by: 'sean', password: '' });
+  await check(202);
+  await unshareArtifact(deps, { id, by: 'sean' });
+  await check(403);
+  assert.equal(sender.sent.length, 2);
+});
