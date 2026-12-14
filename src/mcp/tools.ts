@@ -268,8 +268,7 @@ const SPECS: readonly ToolSpec[] = [
         rotate: { type: 'boolean' },
         password: {
           type: 'string',
-          minLength: 4,
-          maxLength: 128,
+          anyOf: [{ const: '' }, { minLength: 4, maxLength: 128 }],
           description: 'Passphrase required before the link serves the page. Omit to leave the current one alone; "" removes it.',
         },
       },
