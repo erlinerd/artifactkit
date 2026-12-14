@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "artifacts-erli",
+  "main": "examples/worker-all-in-one.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "routes": [{ "pattern": "artifacts.erlinerd.com", "custom_domain": true }],
+  "kv_namespaces": [{ "binding": "ARTIFACTS", "id": "32c2686cc7bf49469075f4a9d40c73ba" }],
+  "vars": {
+    "ARTIFACTS_HOST": "artifacts.erlinerd.com"
+  }
+}
