@@ -1,8 +1,8 @@
 import { asArtifactId, bodyKey } from '../domain/artifact/artifact.ts';
-import type { ThreadState } from '../domain/comment/thread.ts';
+import { asThreadId, type ThreadState } from '../domain/comment/thread.ts';
 import { DomainError, notFound } from '../domain/errors.ts';
-import type { Deps } from './artifacts.ts';
-import { listThreads, replyToThread } from './comments.ts';
+import { getArtifact, updateArtifact, type Deps } from './artifacts.ts';
+import { listThreads, setThreadStatus, replyToThread } from './comments.ts';
 
 const MAX_INLINE_BYTES = 256 * 1024;
 const THREADS_PER_PAGE = 10;
@@ -85,4 +85,24 @@ export async function pollReviewEvents(deps: Deps, id: string, owner: string, af
       };
     }),
   };
+}
+
+/** Copy only the versioned body. Retain current access, title, runtime declaration and links. */
+export async function restoreVersion(deps: Deps, id: string, owner: string, version: number, expectedVersion: number) {
+  if (!Number.isSafeInteger(version) || !Number.isSafeInteger(expectedVersion) || version < 1 || version >= expectedVersion)
+    throw new DomainError('invalid', 'Choose an earlier version');
+  const meta = await requireOwner(deps, id, owner);
+  if (meta.version !== expectedVersion) throw new DomainError('conflict', 'Review the latest version before restoring');
+  const { html } = await getArtifact(deps, id, version);
+  const next = await updateArtifact(deps, { id, by: owner, expectedVersion, html });
+  return { id, version: next.version, restoredFrom: version };
+}
+
+export async function resolveReviewThread(deps: Deps, id: string, owner: string, threadId: string, resolved: boolean) {
+  await requireOwner(deps, id, owner);
+  const thread = await deps.comments.getThread(asThreadId(threadId));
+  if (!thread || thread.artifactId !== id) throw notFound('No such comment thread');
+  const status = resolved ? 'resolved' : 'open';
+  if (thread.status !== status) await setThreadStatus(deps, { artifactId: id, threadId, status });
+  return { id, threadId, status };
 }

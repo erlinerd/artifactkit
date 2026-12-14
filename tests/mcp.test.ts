@@ -283,3 +283,40 @@ test('artifact_share accepts an empty passphrase to remove protection without ac
   assert.equal(cleared.passwordProtected, false);
   assert.equal(cleared.shareUrl, link.shareUrl);
 });
+
+test('optional owner tools restore HTML, preserve history and scope review and usage', async () => {
+  const { deps } = await memoryHarness();
+  const auth = delegatedAuth();
+  const owner = { principal: { id: 'owner' } };
+  const other = { principal: { id: 'other' } };
+  const api = createArtifactTools(deps, {
+    auth, restore: true, resolveComments: true,
+    usage: { billingUrl: 'https://host.example/#billing', async usageFor(id) {
+      assert.equal(id, 'owner');
+      return { remaining: 1, limit: 3, secret: 'hidden' };
+    } },
+  });
+  const { id } = payload(await api.call('artifact_publish', { title: 'Draft', html: PAGE }, owner));
+  await api.call('artifact_update', { id, expectedVersion: 1, html: PAGE.replace('World', 'Latest') }, owner);
+  const thread = await openThread(deps, { artifactId: id, anchorId: 'highlight', anchorText: 'World',
+    version: 1, authorId: 'reader', authorName: 'Guest', body: 'Review this.' });
+  const restore = { id, version: 1, expectedVersion: 2 };
+  const resolve = { id, threadId: thread.id, resolved: true };
+  const off = createArtifactTools(deps, { auth });
+  for (const [name, args] of [['artifact_restore', restore], ['artifact_comment_resolve', resolve]] as const) {
+    assert.equal(payload(await api.call(name, args, other)).error, 'not_found');
+    assert.equal(payload(await off.call(name, args, owner)).error, 'invalid');
+  }
+  assert.deepEqual((await api.call('artifact_restore', restore, owner)).structuredContent, { id, version: 3, restoredFrom: 1 });
+  assert.equal(payload(await api.call('artifact_restore', restore, owner)).error, 'conflict');
+  assert.equal(payload(await api.call('artifact_get', { id }, owner)).html, PAGE);
+  assert.match(payload(await api.call('artifact_get', { id, version: 2 }, owner)).html, /Latest/);
+  for (const resolved of [true, true, false])
+    assert.equal(payload(await api.call('artifact_comment_resolve', { ...resolve, resolved }, owner)).status, resolved ? 'resolved' : 'open');
+  assert.deepEqual(payload(await api.call('artifact_usage', {}, owner)), { remaining: 1, limit: 3, billingUrl: 'https://host.example/#billing' });
+  assert.ok((await api.call('artifact_usage', { owner: 'other' }, owner)).isError);
+  assert.equal((await api.call('artifact_upgrade', {}, owner)).structuredContent?.billingUrl, 'https://host.example/#billing');
+  const unsafe = createArtifactTools(deps, { auth, usage: { billingUrl: 'https://host.example/?key=private',
+    async usageFor() { return { remaining: 0, limit: 3 }; } } });
+  assert.ok((await unsafe.call('artifact_usage', {}, owner)).isError);
+});

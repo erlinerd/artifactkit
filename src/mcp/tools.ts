@@ -27,7 +27,8 @@ import { isLevel } from '../domain/level/level.ts';
 import { DEFAULT_LIMITS, type Limits } from '../domain/policy/contract.ts';
 import { DomainError } from '../domain/errors.ts';
 import type { ArtifactMeta } from '../domain/artifact/artifact.ts';
-import { getReviewSnapshot, getReviewComments, postReviewReply, pollReviewEvents } from '../application/review.ts';
+import { readUsage, type UsageProvider } from './usage.ts';
+import { restoreVersion, resolveReviewThread, getReviewSnapshot, getReviewComments, postReviewReply, pollReviewEvents } from '../application/review.ts';
 import { ARTIFACT_REVIEW_URI } from './review-uri.ts';
 import type { AuthPolicy, AuthContext, Principal } from './auth.ts';
 
@@ -60,6 +61,10 @@ export interface ToolOptions {
   readonly baseUrl?: string;
   /** Enable inline review after mounting the MCP App resource on this host. */
   readonly reviewApp?: boolean;
+  /** Explicit opt-ins so existing read-only tool mounts never gain mutations. */
+  readonly restore?: boolean;
+  readonly resolveComments?: boolean;
+  readonly usage?: UsageProvider;
 }
 
 const ARTIFACT_ID = { type: 'string', description: 'Artifact id, e.g. art_1a2b3c4d5e6f7g8h' } as const;
@@ -69,6 +74,30 @@ const POSITIVE_INTEGER = { type: 'integer', minimum: 1 } as const;
 const CURSOR = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const;
 
 const SPECS: readonly ToolSpec[] = [
+  {
+    name: 'artifact_upgrade', title: 'Review upgrade options',
+    description: 'When the user asks to upgrade, return the owner billing page. No charges or changes. Never request payment details in chat.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'artifact_usage', title: 'Check artifact allowance',
+    description: 'Read the current creation allowance. Only the owner can approve billing on the host site. Never request payment details in chat.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'artifact_restore', title: 'Restore a version',
+    description: 'Confirm with the owner before copying earlier HTML into a new version at existing links. Pass the current version as expectedVersion.',
+    inputSchema: { ...ID_FIELDS, required: ['id', 'version', 'expectedVersion'],
+      properties: { id: ARTIFACT_ID, version: POSITIVE_INTEGER, expectedVersion: POSITIVE_INTEGER } },
+  },
+  {
+    name: 'artifact_comment_resolve', title: 'Resolve or reopen a thread',
+    description: 'Set resolved to true to close a thread or false to reopen. Replies are preserved.',
+    inputSchema: { ...ID_FIELDS, required: ['id', 'threadId', 'resolved'],
+      properties: { id: ARTIFACT_ID, threadId: { type: 'string' }, resolved: { type: 'boolean' } } },
+  },
   {
     name: 'artifact_publish',
     title: 'Publish an artifact',
@@ -428,6 +457,16 @@ export function createArtifactTools(input: Deps, options: ToolOptions): Artifact
     principal: Principal,
   ): Promise<unknown> => {
     switch (name) {
+      case 'artifact_upgrade':
+      case 'artifact_usage':
+        if (!options.usage || Object.keys(args).length) throw new DomainError('invalid', 'Expected no arguments');
+        try { return await readUsage(options.usage, principal.id); }
+        catch { throw new DomainError('unsupported', 'Allowance unavailable'); }
+      case 'artifact_restore':
+        return restoreVersion(deps, str(args, 'id'), principal.id, num(args, 'version'), num(args, 'expectedVersion'));
+      case 'artifact_comment_resolve':
+        if (typeof args.resolved !== 'boolean') throw new DomainError('invalid', 'Pass a boolean resolved value');
+        return resolveReviewThread(deps, str(args, 'id'), principal.id, str(args, 'threadId'), args.resolved);
       case 'artifact_publish': {
         const { meta } = await publishArtifact(deps, {
           title: str(args, 'title'),
@@ -672,7 +711,12 @@ export function createArtifactTools(input: Deps, options: ToolOptions): Artifact
     }
   };
 
-  const specs = SPECS.filter((spec) => spec.name !== 'artifact_events' || deps.events).map((spec) =>
+  const specs = SPECS.filter(({ name }) =>
+    (name !== 'artifact_events' || deps.events) &&
+    (name !== 'artifact_usage' || options.usage) &&
+    (name !== 'artifact_upgrade' || options.usage?.billingUrl) &&
+    (name !== 'artifact_restore' || options.restore) &&
+    (name !== 'artifact_comment_resolve' || options.resolveComments)).map((spec) =>
     options.reviewApp && spec.name === 'artifact_review'
       ? { ...spec, _meta: { ui: { resourceUri: ARTIFACT_REVIEW_URI } } }
       : spec);
@@ -692,7 +736,8 @@ export function createArtifactTools(input: Deps, options: ToolOptions): Artifact
           };
         }
         const payload = await handler(name, args, principal);
-        if (name === 'artifact_comments' || name === 'artifact_comment_reply' || name === 'artifact_events') {
+        if (name === 'artifact_upgrade' || name === 'artifact_usage' || name === 'artifact_restore' || name === 'artifact_comment_resolve' ||
+            name === 'artifact_comments' || name === 'artifact_comment_reply' || name === 'artifact_events') {
           return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
             structuredContent: payload as Record<string, unknown> };
         }
