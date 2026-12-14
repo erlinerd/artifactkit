@@ -1,0 +1,57 @@
+name: Deploy artifacts-erli
+
+# push 到 deploy/erli 时部署；每周一自动同步上游新功能后部署；可手动触发。
+on:
+  push:
+    branches: [deploy/erli]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-erli
+  cancel-in-progress: false
+
+jobs:
+  sync-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: deploy/erli
+          fetch-depth: 0
+
+      - name: Sync upstream (scheduled / manual runs)
+        if: github.event_name != 'push'
+        run: |
+          git config user.name "artifactkit-sync"
+          git config user.email "actions@users.noreply.github.com"
+          git remote add upstream https://github.com/lefthookhq/artifactkit.git
+          git fetch upstream main
+          if git merge upstream/main --no-edit; then
+            git push origin deploy/erli
+            echo "SYNCED=true" >> "$GITHUB_ENV"
+          else
+            echo "SYNCED=false" >> "$GITHUB_ENV"
+            echo "::warning::upstream merge conflict - deploy skipped"
+          fi
+
+      - name: Skip deploy when sync failed
+        if: github.event_name != 'push' && env.SYNCED == 'false'
+        run: exit 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install wrangler
+        run: npm install --no-save wrangler@4
+
+      - name: Deploy
+        run: npx wrangler deploy -c wrangler.erli.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
