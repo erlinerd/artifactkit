@@ -1,5 +1,15 @@
 # @artifactkitdev/core
 
+## 0.9.0
+
+### Minor Changes
+
+- d7b305d: Add opt-in, revocable iframe grants for self-hosted artifacts. Artifact owners can restrict framing to exact origins, pin a version or follow the latest, and expire or revoke individual links. Embed routes serve isolated read-only HTML with no runtime or editing credentials.
+
+### Patch Changes
+
+- 3ce3411: Allow MCP clients that validate tool schemas to remove an existing share passphrase with an empty string. Non-empty passphrases still require 4 to 128 characters.
+
 ## 0.8.0
 
 ### Minor Changes
