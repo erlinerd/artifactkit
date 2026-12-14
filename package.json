@@ -1,6 +1,6 @@
 {
   "name": "@artifactkitdev/core",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "description": "Self-hosted HTML artifacts for agents: publish, version, share — with a hexagonal core you can extend.",
   "type": "module",
   "license": "MIT",
@@ -219,6 +219,7 @@
     "changeset": "changeset",
     "openapi": "node --import tsx scripts/openapi.ts",
     "test": "node --import tsx --test tests/*.test.ts tests/release.test.mjs",
+    "test:mutation": "node scripts/mutation-check.mjs",
     "test:watch": "node --import tsx --test --watch tests/*.test.ts",
     "typecheck": "npm run build:mcp-app && tsc --noEmit",
     "demo": "node --import tsx examples/memory-server.ts",

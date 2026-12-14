@@ -11,3 +11,5 @@ export { createBrewMessageSender } from './brew.ts';
 export type { BrewMessageSenderOptions } from './brew.ts';
 export { createHttpMessageSender } from './http.ts';
 export type { HttpMessageSenderOptions } from './http.ts';
+export { createBrewEngagementSource, createBrewWebhookClient, BREW_ENGAGEMENT_EVENTS } from './brew-engagement.ts';
+export type { BrewEngagementSourceOptions, BrewWebhookClient, BrewWebhookClientOptions, BrewWebhook } from './brew-engagement.ts';

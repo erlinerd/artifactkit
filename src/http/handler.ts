@@ -7,6 +7,7 @@
  */
 
 import { serveArtifact, toCode, type Deps } from '../application/artifacts.ts';
+import { recordView as recordInviteView } from '../application/invites.ts';
 import { createAccessRoutes, renderAccessPage, type AccessPageOptions } from './access-page.ts';
 import { serveEmbed } from '../application/embeds.ts';
 import { GATE_COOKIE, PASS_TTL_SECONDS, captureLead, inspectEmail, mintPass, readPass, resolveGateTarget, type GateTarget } from '../application/gate.ts';
@@ -265,6 +266,29 @@ export function createArtifactHandler(options: HandlerOptions): (request: Reques
             ...(analytics ? { analytics } : {}),
           },
         );
+        /**
+         * The read, recorded against the invite it came through (ADR 0009). Await-then-swallow rather
+         * than fire-and-forget: a Worker may be torn down when the response returns, so an unawaited
+         * write can vanish — but a ledger that throws must never cost a reader their page either.
+         *
+         * A `v1.` token is indistinguishable between "the link in the mail" and "the link the access page
+         * minted after a code", so both are `link`; the digest decides whether it belongs to an invite,
+         * and one that does not is recorded as an unattributed credentialed read rather than guessed at.
+         */
+        if (method === 'GET' && options.deps.invites) {
+          const token = url.searchParams.get('t');
+          try {
+            await recordInviteView(options.deps, {
+              id: view[1],
+              token,
+              source: token ? 'link' : 'staff',
+              version: version ?? null,
+              userAgent: request.headers.get('user-agent'),
+            });
+          } catch {
+            /* the page is already built; a missing row is better than a missing page */
+          }
+        }
         const shimmed = withShim(served.html, served);
         return page(options.comments ? withCommentPicker(shimmed) : shimmed, method, { ...served, csp: cspFor(served) }, analyticsCookie);
       }

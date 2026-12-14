@@ -18,6 +18,7 @@ import {
   type Deps,
 } from '../application/artifacts.ts';
 import { createStateService } from '../application/state.ts';
+import { searchVersions, validateQuery, validateLimit, validateArtifactId, REGEX_UNSUPPORTED, SEARCH_BOUNDS } from '../application/search.ts';
 import { mintUploadTicket } from '../application/upload.ts';
 import { withDefaultActivity } from '../application/events.ts';
 import { createCapabilityService } from '../application/capabilities/service.ts';
@@ -185,6 +186,34 @@ const SPECS: readonly ToolSpec[] = [
     inputSchema: {
       type: 'object',
       properties: { limit: { type: 'number', description: 'Default 20, max 100' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'artifact_search',
+    title: 'Search artifact versions',
+    description:
+      'Search the text of every version you own, including versions that are no longer current. ' +
+      'Every whitespace-separated term must appear, case-insensitively; one result per matching version, ' +
+      'with a plain-text snippet. Pass artifactId to search one artifact: the answer then also carries a ' +
+      'history summary (which versions said this, ascending, and whether the current one does). Matching ' +
+      'is linear and exact text search; regex is not available. Bounded: at most 50 artifacts, 200 ' +
+      'versions, 4 MB of HTML and 50 matches per call — 200 matches when artifactId names one artifact — ' +
+      'and a truncated flag says a bound stopped the walk.',
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    inputSchema: {
+      type: 'object',
+      required: ['query'],
+      properties: {
+        query: { type: 'string', description: 'Text to find; every whitespace-separated term must appear' },
+        artifactId: { type: 'string', description: 'Search one artifact instead of everything you own' },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: SEARCH_BOUNDS.maxVersions,
+          description: 'Matches to return. Default and max 50 across artifacts, or 200 when artifactId names one',
+        },
+      },
       additionalProperties: false,
     },
   },
@@ -458,6 +487,25 @@ export function createArtifactTools(input: Deps, options: ToolOptions): Artifact
       case 'artifact_list': {
         const limit = Math.min(Math.max(typeof args.limit === 'number' ? args.limit : 20, 1), 100);
         return { artifacts: (await listArtifacts(deps, principal.id, limit)).map(view) };
+      }
+      case 'artifact_search': {
+        // `mode` is no longer in the schema, but old clients may still send it. Refuse rather than
+        // silently downgrade: a silent downgrade is exactly how the last surface divergence happened.
+        if (args.mode !== undefined && args.mode !== 'text') {
+          throw new DomainError('invalid', REGEX_UNSUPPORTED);
+        }
+        // Same application validators as REST, so the refusals carry the same words. The limit is
+        // clamped against the ceiling that applies to this request: one artifact may return its whole
+        // corpus, several artifacts stay at the cross-artifact match bound.
+        const artifactId = args.artifactId === undefined ? undefined : validateArtifactId(args.artifactId);
+        const ceiling = artifactId === undefined ? SEARCH_BOUNDS.maxMatches : SEARCH_BOUNDS.maxVersions;
+        const limit = args.limit === undefined ? undefined : validateLimit(args.limit, ceiling);
+        return searchVersions(deps, {
+          owner: principal.id,
+          query: validateQuery(args.query),
+          ...(artifactId === undefined ? {} : { artifactId }),
+          ...(limit === undefined ? {} : { limit }),
+        });
       }
       case 'artifact_comments':
         return getReviewComments(deps, str(args, 'id'), principal.id, integer(args, 'offset', 0) ?? 0,

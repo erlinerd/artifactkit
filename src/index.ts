@@ -9,12 +9,14 @@ export * from './domain/policy/fragment.ts';
 export * from './ports/index.ts';
 export * from './application/artifacts.ts';
 export * from './application/embeds.ts';
+export * from './application/search.ts';
 export * from './application/gate.ts';
 export * from './application/comments.ts';
 export { createEventService, type ActivityReader, type EventService } from './application/events.ts';
 export * from './adapters/runtime/node.ts';
 export * from './adapters/memory/index.ts';
 export * from './adapters/fs/index.ts';
+export * from './adapters/search/scan.ts';
 export * from './http/handler.ts';
 
 export * from './domain/access.ts';

@@ -21,7 +21,7 @@ const deps = {
 };
 ```
 
-Existing host authentication still controls who can issue, list or revoke grants. Keep the artifact host isolated from your console and API. When those hosts use separate handlers, give the API handler the same embed policy as the viewer. A host email gate disables iframe links. Per-artifact restrictions that require authenticated access, verified email or lead capture also stop embed requests. Artifacts with private-only runtime capabilities cannot be embedded.
+Existing host authentication still controls who can issue, list or revoke grants. Keep the artifact host isolated from your console and API. When those hosts use separate handlers, give the API handler the same embed policy as the viewer. A host email gate disables iframe links. Setting a passphrase on a share link also pauses embeds, including previously issued URLs, until the passphrase is removed. Per-artifact restrictions that require authenticated access, verified email or lead capture also stop embed requests. Artifacts with private-only runtime capabilities cannot be embedded.
 
 ## Issue and use a link
 

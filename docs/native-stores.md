@@ -127,6 +127,19 @@ Deploying code that wires `tickets` before the migration runs is safe: the mint 
 (Postgres: `drop table artifact_upload_ticket;` and `drop function artifact_upload_ticket_put(jsonb,bigint);`), which only
 forgets tickets that were still outstanding.
 
+## Invites (ADR 0009)
+
+The invite ledger is two tables and no functions: `artifact_invite` (one row per mailed credential, keyed
+by a digest the runtime signer produced) and `artifact_view` (append-only reads). It is not part of the
+runtime declaration and `artifactkit_schema_version()` does not change.
+
+Apply `INVITE_SCHEMA_SQL` (Postgres) or the same statements in the private schema (Supabase). Verify with
+`select to_regclass('public.artifact_invite');`. Deploying code that wires `invites` before the migration
+runs is safe: the write fails with a message naming `INVITE_SCHEMA_SQL`, reads still serve.
+
+Removing it is `drop table artifact_view; drop table artifact_invite;` — in that order, because the view
+references the invite. It deletes the attribution record only; the pages, grants and mails are untouched.
+
 ## Rollback
 
 **Code rollback is always safe and needs no SQL**: the previous release ignores the new columns, tables and

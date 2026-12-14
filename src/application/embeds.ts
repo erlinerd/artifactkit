@@ -30,7 +30,7 @@ async function ownedArtifact(deps: Deps, artifactId: string, owner: string): Pro
 }
 
 async function allowsGuestEmbed(deps: Deps, meta: ArtifactMeta): Promise<boolean> {
-  if (privateCapabilities(meta.capabilities).length > 0) return false;
+  if (meta.sharePasswordHash || privateCapabilities(meta.capabilities).length > 0) return false;
   const settings = (await deps.access?.get(meta.id))?.settings ?? DEFAULT_ACCESS;
   return !settings.captureLeads && accessFor({ owner: meta.owner, validLink: true, identity: {}, settings }).view;
 }

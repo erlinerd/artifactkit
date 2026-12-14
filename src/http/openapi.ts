@@ -57,6 +57,11 @@ export function buildDocument(base: string, { embeds = true }: { embeds?: boolea
   const embedRef = { $ref: '#/components/schemas/EmbedGrant' };
   const embedPathParameter = (name: string) => ({ name, in: 'path', required: true, schema: { type: 'string' } });
   const embedNotFound = { description: 'No such artifact or active embed grant' };
+  // A read cannot conflict: a GET search inherits 400/401/403 but not the write-only 409.
+  const readReplies = () => {
+    const { '409': _conflict, ...rest } = replies();
+    return rest;
+  };
 
   return {
     openapi: '3.1.0',
@@ -136,6 +141,85 @@ export function buildDocument(base: string, { embeds = true }: { embeds?: boolea
               },
             },
             ...replies(),
+          },
+        },
+      },
+      '/api/artifacts/search': {
+        get: {
+          tags: ['artifacts'],
+          summary: 'Search the text of every version you own',
+          description:
+            'Walks your artifacts and reads every version, newest version first within each artifact — matches are ' +
+            'grouped per artifact, not globally sorted. Matches the readable text of each page; script, style, ' +
+            'template, noscript and svg contents are never searched. Every whitespace-separated term must appear, ' +
+            'case-insensitively, and matching is linear and exact. Regex mode is not available: a user-supplied ' +
+            'pattern cannot be bounded in this runtime, so a non-"text" mode parameter is refused. Bounded to 50 ' +
+            'artifacts, 200 versions, 4 MB of HTML and 50 matches — or 200 matches when artifactId names one ' +
+            'artifact, whose whole corpus is bounded anyway; truncated says a bound stopped the walk. One ' +
+            'result per matching version, with a plain-text snippet of at most 160 characters. No ranking.',
+          parameters: [
+            { name: 'q', in: 'query', required: true, schema: { type: 'string', maxLength: 200 }, description: 'Text to find' },
+            { name: 'artifactId', in: 'query', schema: { type: 'string' }, description: 'Search one artifact; it must be yours' },
+            {
+              name: 'limit',
+              in: 'query',
+              schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+              description: 'Matches to return. Default and max 50 across artifacts, or 200 when artifactId names one',
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'One entry per matching version; grouped per artifact, newest version first within each',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['matches', 'scanned'],
+                    properties: {
+                      matches: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          required: ['artifactId', 'title', 'version', 'createdAt', 'snippet'],
+                          properties: {
+                            artifactId: { type: 'string', example: 'art_1kqp2bqzrq3kcpqu' },
+                            title: { type: 'string', example: 'Q1 plan' },
+                            version: { type: 'integer', example: 2 },
+                            createdAt: { type: 'string', format: 'date-time' },
+                            snippet: { type: 'string', description: 'Plain text around the first match, never HTML' },
+                          },
+                        },
+                      },
+                      scanned: {
+                        type: 'object',
+                        required: ['artifacts', 'versions', 'truncated'],
+                        properties: {
+                          artifacts: { type: 'integer' },
+                          versions: { type: 'integer' },
+                          truncated: { type: 'boolean', description: 'A bound stopped the walk before the store ended' },
+                        },
+                      },
+                      history: {
+                        type: 'object',
+                        description:
+                          'Present only when artifactId named one artifact that matched: which of its versions said ' +
+                          'this. Absent for a cross-artifact search, and absent when nothing matched.',
+                        required: ['firstVersion', 'lastVersion', 'versions', 'presentInLatest'],
+                        properties: {
+                          firstVersion: { type: 'integer', description: 'Oldest matching version' },
+                          lastVersion: { type: 'integer', description: 'Newest matching version' },
+                          versions: { type: 'array', items: { type: 'integer' }, description: 'Every matching version, ascending' },
+                          presentInLatest: { type: 'boolean', description: 'Whether the artifact’s current version is one of them' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            '404': { description: 'No artifact with that artifactId', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+            '405': { description: 'Method not allowed — search is GET only', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+            ...readReplies(),
           },
         },
       },
@@ -301,6 +385,69 @@ export function buildDocument(base: string, { embeds = true }: { embeds?: boolea
               description: 'Issued; `delivery` says whether the provider accepted it',
               content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } },
             },
+            ...replies(),
+          },
+        },
+      },
+      '/api/artifacts/{id}/invites': {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        get: {
+          tags: ['artifacts'],
+          summary: 'Who was invited, and what happened to it',
+          description:
+            'Newest first. Each row carries the address, the role, when the mail was sent, whether a provider reported an open or a click, and how many reads have been attributed to that credential. `?email=` narrows it to one person. Owner only — the list names who was written to.',
+          parameters: [
+            { name: 'email', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200 } },
+          ],
+          responses: {
+            '200': { description: 'Invites', content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } } },
+            ...replies(),
+          },
+        },
+        post: {
+          tags: ['artifacts'],
+          summary: 'Invite one person, with an optional note',
+          description:
+            'Mints a view credential, records the invite, then fires the provider flow named by `transaction`. The grant is checked first: an invite never widens access, it only reaches an address the artifact already admits. Twenty-four hours is the default lifetime; the credential is never returned, because the mail is the only place it belongs.',
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    email: { type: 'string' },
+                    transaction: { type: 'string', description: 'Provider template or automation trigger id' },
+                    role: { type: 'string', enum: ['viewer', 'commenter', 'contributor', 'editor'] },
+                    message: { type: 'string', description: 'The sharer\'s own words, if the flow renders them' },
+                    sharerName: { type: 'string', description: 'How the recipient should see who sent it' },
+                    artifactTitle: { type: 'string' },
+                    artifactUrl: { type: 'string' },
+                    ttlSeconds: { type: 'integer', minimum: 3600, maximum: 2592000 },
+                  },
+                  required: ['email', 'transaction'],
+                },
+              },
+            },
+          },
+          responses: {
+            '202': {
+              description: 'Invited and sent; `delivery` says whether the provider accepted it',
+              content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } },
+            },
+            ...replies(),
+          },
+        },
+      },
+      '/api/inbound/engagement/{provider}': {
+        parameters: [{ name: 'provider', in: 'path', required: true, schema: { type: 'string' } }],
+        post: {
+          tags: ['artifacts'],
+          summary: 'Provider callback: an invite was opened or clicked',
+          description:
+            'Called by the mail provider, not by a person, so it carries no bearer token: the credential is the delivery\'s own signature, verified before the body is parsed. Answers 200 to a delivery it does not recognise (a bounce, a ping, an open for a mail we did not send) so the provider does not retry it, and 403 when the signature does not verify.',
+          responses: {
+            '200': { description: 'Accepted; `matched` says whether an invite was found', content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } } },
             ...replies(),
           },
         },

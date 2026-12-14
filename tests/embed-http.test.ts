@@ -231,3 +231,16 @@ async function dumpChrome(t: TestContext, executable: string, url: string) {
   ], { timeout: 20_000 });
   return stdout;
 }
+
+test('a share passphrase pauses old embeds and prevents issuing new ones', async () => {
+  const { call, publish } = fixture();
+  const id = await publish(htmlDocument('private report'));
+  const path = `/api/artifacts/${id}`;
+  const input = { origins: [PARTNER] };
+  const live = await embed(call, id, input);
+  assert.equal((await call('POST', path + '/share', { password: 'example share passphrase' }, SPACE)).status, 200);
+  assert.equal((await call('GET', live.path)).status, 404);
+  assert.equal((await call('POST', path + '/embeds', input, SPACE)).status, 403);
+  assert.equal((await call('POST', path + '/share', { password: '' }, SPACE)).status, 200);
+  assert.equal((await call('GET', live.path)).status, 200);
+});

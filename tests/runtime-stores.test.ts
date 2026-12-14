@@ -747,7 +747,9 @@ test('docs: the postgres rollback block removes exactly what step 5 added and le
   const left = await db.query<{ n: number }>(`select count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname like 'artifactkit\\_%'`);
   assert.equal(left.rows[0]!.n, 0, 'every function step 5 added is gone');
   const tables = await db.query<{ t: string }>(`select table_name as t from information_schema.tables where table_schema = 'public' order by 1`);
-  assert.deepEqual(tables.rows.map((r) => r.t), ['artifact_events', 'artifact_meta', 'artifact_share', 'artifact_state', 'artifact_upload_ticket', 'artifact_version', 'comment', 'comment_thread']);
+  // `artifact_invite` and `artifact_view` are ADR 0009's, not step 5's: this block must leave them alone, and
+  // a deployment removing them uses the invites block documented beside it.
+  assert.deepEqual(tables.rows.map((r) => r.t), ['artifact_events', 'artifact_invite', 'artifact_meta', 'artifact_share', 'artifact_state', 'artifact_upload_ticket', 'artifact_version', 'artifact_view', 'comment', 'comment_thread']);
   const cols = await db.query<{ c: string }>(`select column_name as c from information_schema.columns where table_name = 'artifact_meta'`);
   assert.equal(cols.rows.some((r) => r.c === 'capabilities' || r.c === 'contract'), false);
   // and the previous release's own schema applies cleanly over what is left

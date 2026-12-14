@@ -6,7 +6,7 @@
 import type { ArtifactId, ArtifactMeta } from '../../domain/artifact/artifact.ts';
 import type { ThreadId, ThreadState } from '../../domain/comment/thread.ts';
 import { docStoreOverState } from '../docstore/over-state.ts';
-import type { AccessStore, AnalyticsStore, ArtifactStore, AssetStore, BodyStore, CommentStore, DocStore, GrantStore, LeadStore, StateStore, UploadTicketLedger } from '../../ports/index.ts';
+import type { AccessStore, AnalyticsStore, ArtifactStore, AssetStore, BodyStore, CommentStore, DocStore, GrantStore, InviteStore, LeadStore, StateStore, UploadTicketLedger } from '../../ports/index.ts';
 import { createMemoryStateStore } from './state.ts';
 import { createMemoryEventLog } from './events.ts';
 import { createMemoryLeadStore } from './lead.ts';
@@ -14,6 +14,7 @@ import { createMemoryGrantStore } from './grants.ts';
 import { createMemoryEmbedGrantStore } from './embed-grants.ts';
 import type { EmbedGrantStore } from '../../ports/embed-grant-store.ts';
 import { createMemoryTicketLedger } from './tickets.ts';
+import { createMemoryInviteStore } from './invite.ts';
 import { conflict } from '../../domain/errors.ts';
 import { createMemoryAssetStore } from './assets.ts';
 
@@ -29,6 +30,8 @@ export interface MemoryAdapter {
   /** Who besides the owner may use an artifact (ADR 0007). */
   readonly grants: GrantStore;
   readonly embeds: EmbedGrantStore;
+  /** Who was invited, and whether they opened and read it (ADR 0009). */
+  readonly invites: InviteStore;
   /** The `db` capability's documents, as a state-backed store with its limits declared. */
   readonly docs: DocStore;
   /** One-time upload tickets (ADR 0007 section 8), single process. */
@@ -154,7 +157,7 @@ export function createMemoryAdapter(): MemoryAdapter {
     store, bodies: bodyStore, comments: commentStore, state, access, analytics,
     leads: createMemoryLeadStore(), grants: createMemoryGrantStore(), embeds: createMemoryEmbedGrantStore(),
     docs: docStoreOverState(state), tickets: createMemoryTicketLedger(), assets: createMemoryAssetStore(),
-    events, inspect: { metas, bodies },
+    invites: createMemoryInviteStore(), events, inspect: { metas, bodies },
   };
 }
 

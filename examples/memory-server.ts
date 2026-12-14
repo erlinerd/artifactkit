@@ -10,7 +10,8 @@
 import { createServer } from 'node:http';
 import { createMemoryAdapter } from '../src/adapters/memory/index.ts';
 import { nodeRuntime } from '../src/adapters/runtime/node.ts';
-import { publishArtifact, shareArtifact, type Deps } from '../src/application/artifacts.ts';
+import { publishArtifact, shareArtifact, updateArtifact, type Deps } from '../src/application/artifacts.ts';
+import { searchVersions } from '../src/application/search.ts';
 import { openThread } from '../src/application/comments.ts';
 import { createApp } from '../src/http/app.ts';
 import { anonymousAuth } from '../src/mcp/auth.ts';
@@ -129,6 +130,17 @@ await adapter.state.put(
 );
 const drained = await webhooks.drain({ ownerId: 'demo' });
 console.log(`[webhook] drained ${drained.delivered} delivery(ies)`);
+
+// Search reaches the version that is no longer current: the date changed, and the old text is still found.
+await updateArtifact(deps, {
+  id,
+  by: 'demo',
+  expectedVersion: 1,
+  edits: [{ oldStr: 'Renewal motion lands in March.', newStr: 'Renewal motion lands in April.' }],
+});
+const history = await searchVersions(deps, { owner: 'demo', query: 'March' });
+console.log(`[search]     "March" is in ${history.matches.map((m) => `v${m.version}`).join(', ') || 'no version'} (scanned ${history.scanned.versions} versions, ${history.scanned.artifacts} artifacts)`);
+console.log(`             ${BASE}/api/artifacts/search?q=March`);
 
 server.listen(PORT, () => {
   console.log(`api          ${BASE}/api/artifacts`);
