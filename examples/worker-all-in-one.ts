@@ -81,7 +81,7 @@ interface R2BucketLike {
   } | null>;
   put(key: string, value: ArrayBuffer, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
   delete(key: string): Promise<void>;
-  list(options?: { prefix?: string; cursor?: string }): Promise<{
+  list(options?: { prefix?: string; cursor?: string; include?: string[] }): Promise<{
     objects: { key: string; size: number; httpMetadata?: { contentType?: string } }[];
     truncated: boolean;
     cursor?: string;
@@ -227,7 +227,7 @@ async function handleBlobList(request: Request, env: Env): Promise<Response> {
   const files: { id: string; url: string; contentType: string; bytes: number }[] = [];
   let cursor: string | undefined;
   for (let guard = 0; guard < 100; guard += 1) {
-    const page = await kv.list(cursor ? { cursor } : {});
+    const page = await kv.list(cursor ? { cursor, include: ['httpMetadata'] } : { include: ['httpMetadata'] });
     for (const obj of page.objects) {
       files.push({ id: obj.key, url: `/_blob/${obj.key}`, contentType: obj.httpMetadata?.contentType ?? 'application/octet-stream', bytes: obj.size });
     }
