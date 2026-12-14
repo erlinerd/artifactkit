@@ -83,7 +83,7 @@ jobs:
           npm run release:check -- --packed --summary
           tar -tzf release-pack/packages/*.tgz > release-pack/CONTENTS.txt
           { echo '<details><summary>Package contents</summary>'; echo; echo '```'; cat release-pack/CONTENTS.txt; echo '```'; echo '</details>'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
           name: npm-release-${{ github.run_id }}-${{ github.run_attempt }}
@@ -140,7 +140,7 @@ jobs:
           consumer="$(mktemp -d)"
           npm install --prefix "$consumer" --ignore-scripts --no-audit --no-fund "@artifactkitdev/core@$VERSION"
           npm audit signatures --prefix "$consumer"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-receipt-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-pack/
