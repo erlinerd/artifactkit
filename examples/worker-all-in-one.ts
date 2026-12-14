@@ -243,7 +243,7 @@ export default {
       },
     });
     const mail = env.RESEND_API_KEY
-      ? createResendSender({ apiKey: env.RESEND_API_KEY, from: env.RESEND_FROM ?? 'noreply@erlinerd.com', brand: 'erli artifacts' })
+      ? createResendSender({ apiKey: env.RESEND_API_KEY, from: env.RESEND_FROM ?? 'noreply@help.erlinerd.com', brand: 'erli artifacts' })
       : undefined;
     const deps: Deps = {
       store: kv.store,
@@ -288,7 +288,7 @@ export default {
         ? { engagement: { resend: createResendEngagementSource({ signingSecret: env.RESEND_WEBHOOK_SECRET }) } }
         : {}),
       access: {
-        notify: env.RESEND_FROM ?? 'noreply@erlinerd.com',
+        notify: env.RESEND_FROM ?? 'noreply@help.erlinerd.com',
         requestTransaction: 'access-request',
         codeTransaction: 'access-code',
       },
