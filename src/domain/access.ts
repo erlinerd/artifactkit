@@ -42,13 +42,12 @@ export function normaliseAccess(value: unknown): AccessSettings {
  */
 export function withEmailGrant(input: {
   settings: AccessSettings | null;
-  hasShareLink: boolean;
   email: string;
   role: AccessRole;
 }): AccessSettings {
-  const settings = input.settings
-    ? readAccess(input.settings)
-    : input.hasShareLink ? DEFAULT_ACCESS : { ...DEFAULT_ACCESS, linkRole: null, requireVerifiedEmail: true };
+  // A role describes a valid link. Only sharing can mint one, so a grant
+  // must not freeze today's absence of a link into a permanent restriction.
+  const settings = input.settings ? readAccess(input.settings) : DEFAULT_ACCESS;
   const email = input.email.trim().toLowerCase();
   const grants = settings.grants.filter((grant) => grant.email !== email);
   return normaliseAccess({ ...settings, grants: [...grants, { email, role: input.role }] });

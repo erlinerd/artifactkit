@@ -123,7 +123,6 @@ export async function approveAccessRequest(
     const current = await deps.access.get(meta.id);
     const settings = withEmailGrant({
       settings: current?.settings ?? null,
-      hasShareLink: Boolean(meta.shareToken),
       email,
       role: input.role,
     });

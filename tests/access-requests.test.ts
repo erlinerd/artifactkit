@@ -142,15 +142,13 @@ test('the request list is owner-scoped', async () => {
   assert.equal(theirs.status, 403);
 });
 
-for (const mode of ['ordinary', 'password', 'restricted', 'private'] as const) {
-  test(`first approval preserves ${mode} access`, async () => {
+for (const mode of ['share first', 'invite first', 'explicit restriction'] as const) {
+  test(`password toggles preserve grants and link policy: ${mode}`, async () => {
     const { call, id, deps } = await api();
     const email = 'reader@example.test';
-    const password = 'only for this test';
-    const share = mode === 'private' ? null : await shareArtifact(deps, {
-      id, by: 'sean', ...(mode === 'password' ? { password } : {}),
-    });
-    if (mode === 'restricted') {
+    const share = (password: string) => shareArtifact(deps, { id, by: 'sean', password });
+    const initial = mode === 'share first' ? await share('first password') : null;
+    if (mode === 'explicit restriction') {
       const saved = await call('PUT', `/api/artifacts/${id}/access`, { expectRev: null, settings: closedLink });
       assert.equal(saved.status, 200);
     }
@@ -159,26 +157,29 @@ for (const mode of ['ordinary', 'password', 'restricted', 'private'] as const) {
     assert.equal(approved.status, 200);
     const stored = await deps.access!.get(id as never);
     assert.deepEqual(stored?.settings.grants, [{ email, role: 'commenter' }]);
-    if (!share) {
-      assert.equal(stored?.settings.linkRole, null);
-      assert.equal(stored?.settings.requireVerifiedEmail, true);
-      return;
-    }
+    assert.equal((await deps.store.get(id as never))?.shareToken, initial?.token ?? null);
 
     const serve = createArtifactHandler({ deps, artifactsHost: 'artifacts.test', frameAncestors: [] });
-    const url = new URL(`https://artifacts.test/s/${share.token}`);
-    let page = await serve(new Request(url));
-    if (mode === 'restricted') {
-      assert.equal(page.status, 403);
-      return;
+    let token = initial?.token;
+    for (const password of ['first password', '', 'second password']) {
+      const link = await share(password);
+      token ??= link.token;
+      assert.equal(link.token, token);
+      const url = new URL(`https://artifacts.test/s/${token}`);
+      let page = await serve(new Request(url));
+      if (password) {
+        assert.match(await page.text(), /name="password"/);
+        const unlock = await serve(new Request(url, { method: 'POST', body: new URLSearchParams({ password }) }));
+        assert.equal(unlock.status, 303);
+        page = await serve(new Request(new URL(unlock.headers.get('Location')!, url)));
+      }
+      if (mode === 'explicit restriction') {
+        assert.equal(page.status, 403);
+      } else {
+        assert.equal(page.status, 200);
+        assert.match(await page.text(), /Hello/);
+      }
+      assert.deepEqual(await deps.access!.get(id as never), stored);
     }
-    if (mode === 'password') {
-      assert.match(await page.text(), /name="password"/);
-      const unlock = await serve(new Request(url, { method: 'POST', body: new URLSearchParams({ password }) }));
-      assert.equal(unlock.status, 303);
-      page = await serve(new Request(new URL(unlock.headers.get('Location')!, url)));
-    }
-    assert.equal(page.status, 200);
-    assert.match(await page.text(), /Hello/);
   });
 }

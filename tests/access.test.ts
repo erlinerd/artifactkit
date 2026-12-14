@@ -32,7 +32,7 @@ test('replacing a grant keeps other grants and explicit link restrictions intact
     ...DEFAULT_ACCESS, linkRole: null, captureLeads: true,
     grants: [other, { email: 'reader@example.test', role: 'viewer' }],
   });
-  const updated = withEmailGrant({ settings, hasShareLink: true, email: ' Reader@example.test ', role: 'commenter' });
+  const updated = withEmailGrant({ settings, email: ' Reader@example.test ', role: 'commenter' });
   assert.deepEqual(updated, { ...settings, grants: [other, { email: 'reader@example.test', role: 'commenter' }] });
   assert.equal(settings.grants[1]?.role, 'viewer');
 });

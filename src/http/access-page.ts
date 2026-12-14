@@ -136,15 +136,21 @@ export function createAccessRoutes(deps: Deps, options: AccessPageOptions) {
     }
 
     try {
-      if (options.codeTransaction) {
-        // Optional: a deployment that emails the code on demand rather than at share time.
-        await requestCode(
-          deps,
-          { id, owner: (await deps.store.get(asArtifactId(id)))?.owner ?? '', email, transaction: options.codeTransaction, artifactTitle: title },
-          deps.sender,
-        );
+      const code = formValue(body, 'code');
+      if (options.codeTransaction && !code) {
+        // A visitor submitting an email has supplied no share credential.
+        // Only named grants allow delivery, and a submitted code must never be replaced.
+        const stored = await deps.access?.get(asArtifactId(id));
+        if (stored?.settings.grants.some((g) => g.email === email.trim().toLowerCase())) {
+          await requestCode(
+            deps,
+            { id, owner: (await deps.store.get(asArtifactId(id)))?.owner ?? '', email, transaction: options.codeTransaction, artifactTitle: title },
+            deps.sender,
+          );
+        }
+        return renderAccessPage(title, id, 'If you were invited, check your email for a code.');
       }
-      const result = await checkCode(deps, { id, email, code: formValue(body, 'code') });
+      const result = await checkCode(deps, { id, email, code });
       if (!result.ok) return renderAccessPage(title, id, 'That code did not work. Check the digits, or ask again.');
     } catch {
       return renderAccessPage(title, id, 'That code did not work. Check the digits, or ask again.');

@@ -116,3 +116,29 @@ test('asking for an artifact you already have access to does not reveal that you
   assert.equal(res.status, 303);
   assert.equal(await deps.requests!.get(id, 'jay@clockworkrecruiting.com'), null);
 });
+
+test('self-service codes honor named grants even with a viewer link and do not replace submitted codes', async () => {
+  const { id, sender, deps } = await visitor();
+  await setAccessSettings(deps, {
+    id, owner: 'sean', expectRev: 1,
+    settings: {
+      linkRole: 'viewer', verifiedEmailComments: false, requireVerifiedEmail: false, captureLeads: false,
+      grants: [{ email: 'reader@example.test', role: 'commenter' }],
+    },
+  });
+  const serve = createArtifactHandler({
+    deps, artifactsHost: 'artifacts.test', frameAncestors: [],
+    access: { notify: 'owner@example.test', requestTransaction: 'ask', codeTransaction: 'send' },
+  });
+  const submit = (email: string, code = '') => serve(new Request(`https://artifacts.test/a/${id}/code`, {
+    method: 'POST', body: new URLSearchParams({ email, code }),
+  }));
+  const unknown = await submit('unknown@example.test');
+  assert.equal(sender.sent.length, 0);
+  const invited = await submit('reader@example.test');
+  assert.equal(await invited.text(), await unknown.text());
+  assert.equal(sender.sent.length, 1);
+  const code = String(sender.sent[0]?.data?.code);
+  assert.equal((await submit('reader@example.test', code)).status, 303);
+  assert.equal(sender.sent.length, 1);
+});
