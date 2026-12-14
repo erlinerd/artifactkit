@@ -12,6 +12,9 @@ import { createApiHandler } from '../src/http/api.ts';
 import { bearerAuth } from '../src/mcp/auth.ts';
 import { createMemoryMessageSender } from '../src/adapters/message/memory.ts';
 import { createMemoryAccessRequestStore } from '../src/adapters/memory/access-requests.ts';
+import { createMemoryVerificationCodeStore } from '../src/adapters/memory/verification.ts';
+import { shareArtifact, unshareArtifact } from '../src/application/artifacts.ts';
+import { createArtifactHandler } from '../src/http/handler.ts';
 import { requestAccess } from '../src/application/access-requests.ts';
 import { memoryHarness, PAGE } from './helpers.ts';
 
@@ -19,7 +22,7 @@ async function api() {
   const harness = await memoryHarness();
   const sender = createMemoryMessageSender();
   const requests = createMemoryAccessRequestStore();
-  const deps = { ...harness.deps, sender, requests };
+  const deps = { ...harness.deps, sender, requests, codes: createMemoryVerificationCodeStore() };
   const handler = createApiHandler({
     deps,
     auth: bearerAuth({ 'tok-sean': 'sean', 'tok-priya': 'priya' }),
@@ -138,4 +141,68 @@ test('the request list is owner-scoped', async () => {
 
   const theirs = await call('GET', `/api/artifacts/${id}/access/requests`, undefined, 'tok-priya');
   assert.equal(theirs.status, 403);
+});
+
+for (const mode of ['share first', 'invite first', 'explicit restriction'] as const) {
+  test(`password toggles preserve grants and link policy: ${mode}`, async () => {
+    const { call, id, deps } = await api();
+    const email = 'reader@example.test';
+    const share = (password: string) => shareArtifact(deps, { id, by: 'sean', password });
+    const initial = mode === 'share first' ? await share('first password') : null;
+    if (mode === 'explicit restriction') {
+      const saved = await call('PUT', `/api/artifacts/${id}/access`, { expectRev: null, settings: closedLink });
+      assert.equal(saved.status, 200);
+    }
+    await requestAccess(deps, { id, email, notify: 'owner@example.test', transaction: 't' });
+    const approved = await call('POST', `/api/artifacts/${id}/access/requests/approve`, { email, role: 'commenter' });
+    assert.equal(approved.status, 200);
+    const stored = await deps.access!.get(id as never);
+    assert.deepEqual(stored?.settings.grants, [{ email, role: 'commenter' }]);
+    assert.equal((await deps.store.get(id as never))?.shareToken, initial?.token ?? null);
+
+    const serve = createArtifactHandler({ deps, artifactsHost: 'artifacts.test', frameAncestors: [] });
+    let token = initial?.token;
+    for (const password of ['first password', '', 'second password']) {
+      const link = await share(password);
+      token ??= link.token;
+      assert.equal(link.token, token);
+      const url = new URL(`https://artifacts.test/s/${token}`);
+      let page = await serve(new Request(url));
+      if (password) {
+        assert.match(await page.text(), /name="password"/);
+        const unlock = await serve(new Request(url, { method: 'POST', body: new URLSearchParams({ password }) }));
+        assert.equal(unlock.status, 303);
+        page = await serve(new Request(new URL(unlock.headers.get('Location')!, url)));
+      }
+      if (mode === 'explicit restriction') {
+        assert.equal(page.status, 403);
+      } else {
+        assert.equal(page.status, 200);
+        assert.match(await page.text(), /Hello/);
+      }
+      assert.deepEqual(await deps.access!.get(id as never), stored);
+    }
+  });
+}
+
+test('a future viewer role cannot issue credentials to unrelated addresses', async () => {
+  const { call, id, deps, sender } = await api();
+  const email = 'reader@example.test';
+  await requestAccess(deps, { id, email, notify: 'owner@example.test', transaction: 't' });
+  assert.equal((await call('POST', `/api/artifacts/${id}/access/requests/approve`, { email, role: 'viewer' })).status, 200);
+  const check = async (expected: number) => {
+    for (const route of ['access/codes', 'invites']) {
+      const res = await call('POST', `/api/artifacts/${id}/${route}`, { email: 'other@example.test', transaction: 'send' });
+      assert.equal(res.status, expected, route);
+    }
+  };
+  await check(403);
+  await shareArtifact(deps, { id, by: 'sean', password: 'private link' });
+  await check(403);
+  assert.equal(sender.sent.length, 0);
+  await shareArtifact(deps, { id, by: 'sean', password: '' });
+  await check(202);
+  await unshareArtifact(deps, { id, by: 'sean' });
+  await check(403);
+  assert.equal(sender.sent.length, 2);
 });

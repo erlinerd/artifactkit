@@ -168,7 +168,7 @@ async function api() {
   const { id } = (await created.json()) as { id: string };
   // An invite only reaches an address the artifact already admits.
   await call('PUT', `/api/artifacts/${id}/access`, {
-    settings: { linkRole: 'viewer', verifiedEmailComments: false, requireVerifiedEmail: false, captureLeads: false, grants: [] },
+    settings: { linkRole: 'viewer', verifiedEmailComments: false, requireVerifiedEmail: false, captureLeads: false, grants: [{ email: 'jay@example.com', role: 'viewer' }] },
     expectRev: null,
   });
   /** A provider's POST: no bearer token, whatever headers the delivery carries. */
