@@ -202,11 +202,11 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname === '/' || url.pathname === '/health') {
+    if (url.pathname === '/health') {
       return json({
         ok: true,
         service: 'artifactkit',
-        routes: ['/v/:id?t=', '/s/:token', '/mcp', '/_blob/:id'],
+        routes: ['/v/:id?t=', '/s/:token', '/mcp', '/_blob/:id', '/api', '/docs', '/openapi.json'],
         host: env.ARTIFACTS_HOST ?? null,
       });
     }
@@ -270,6 +270,7 @@ export default {
       frameAncestors: [],
       baseUrl: env.ARTIFACTS_HOST ? `https://${env.ARTIFACTS_HOST}` : '',
       interest: createInterest(memoryInterest()),
+      home: { brand: 'erli artifacts' },
     });
     return app(request);
   },
