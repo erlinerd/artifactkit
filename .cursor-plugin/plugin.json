@@ -1,0 +1,17 @@
+{
+  "name": "artifactkit",
+  "displayName": "ArtifactKit",
+  "version": "1.0.0",
+  "description": "Publish, version, and share HTML artifacts across AI agents and teammates.",
+  "author": {
+    "name": "Left Hook"
+  },
+  "homepage": "https://artifactkit.dev/",
+  "repository": "https://github.com/lefthookhq/artifactkit",
+  "license": "MIT",
+  "logo": "assets/favicon.svg",
+  "category": "productivity",
+  "keywords": ["artifacts", "publishing", "collaboration", "mcp"],
+  "mcpServers": "./mcp.json",
+  "skills": "./assets/skills/"
+}
