@@ -5,12 +5,19 @@
 - Owners: Sean (product) / artifactkit maintainers
 - Supersedes: nothing. Extends ADR 0001 (hexagonal core) and 0002 (store capabilities).
 
-## Context
+## Reading this proposal
+
+This is the original December 1 design. The proposed routes and ports below describe a plan.
+For the current access model, see [ADR 0006](0006-access-roles-and-levels.md) and
+[ADR 0009](0009-invites-and-engagement.md). For hosting and metrics, see the
+[hosting guide](../hosting.md) and [analytics guide](../analytics.md).
+
+## Context on December 1
 
 ArtifactKit today has no accounts. A publisher gets a bearer token; the token *is* the
 account (`owner = demo_<prefix>` on the demo host, a hashed token elsewhere). Sharing is a
 capability URL (256-bit token), not a grant. Comments exist only as a prototype in the viewer
-chrome (`~/Documents/artifact-viewer-proto`), never in the core. Views are emitted as events
+chrome, never in the core. Views are emitted as events
 but nothing aggregates them into a number a person can read.
 
 The next thing people ask for after "publish a page and give me a link" is "show me what I

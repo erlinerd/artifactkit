@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "artifactkit": {
+      "type": "http",
+      "url": "https://mcp.artifactkit.dev/mcp"
+    }
+  }
+}

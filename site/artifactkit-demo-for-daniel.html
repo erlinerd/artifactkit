@@ -89,7 +89,7 @@
   <h1>An agent publishes one HTML file. Everything else is bookkeeping.</h1>
   <p class="lh-sub">
     artifactkit is the server behind Left Hook's artifacts: an agent hands over a self-contained page,
-    gets back a versioned URL, can update it in place, and can    hand out a link. This page exists to be one of
+    gets back a versioned URL, can update it in place, and can hand out a link. This page exists to be one of
     those artifacts: publish it through the seven tools below and it lands under the same policy that
     stops it reaching the network.
   </p>
@@ -272,20 +272,22 @@
   <!-- ============ 5. USE ============ -->
   <section class="panel" id="p-use" role="tabpanel" hidden>
     <h2 class="lh-h2" style="margin-top:0">Three ways in</h2>
+    <p>These examples come from the original demo. See the
+      <a href="https://github.com/lefthookhq/artifactkit#readme">current setup guide</a> before running them.</p>
     <div class="lh-cards g2">
       <div class="lh-card">
         <h3>MCP — what an agent uses</h3>
 <pre><span class="c">// mounted in any MCP server</span>
 registerArtifactTools(server, deps, {
   auth: delegatedAuth(),
-  baseUrl: <span class="s">'https://artifactkit.dev'</span>
+  baseUrl: <span class="s">'https://artifacts.example.com'</span>
 })</pre>
       </div>
       <div class="lh-card">
         <h3>CLI — from a shell or CI</h3>
-<pre><span class="k">npx</span> artifactkit publish ./q1.html \
+<pre><span class="k">npx</span> --package=@artifactkitdev/core artifactkit publish ./q1.html \
   --title <span class="s">"Q1 plan"</span>
-<span class="k">npx</span> artifactkit share art_…</pre>
+<span class="k">npx</span> --package=@artifactkitdev/core artifactkit share art_…</pre>
       </div>
     </div>
 
@@ -311,8 +313,7 @@ registerArtifactTools(server, deps, {
 
     <p class="lh-dim" style="font-size:13.5px;margin-top:16px">
       Source: <a href="https://github.com/lefthookhq/artifactkit">github.com/lefthookhq/artifactkit</a> (MIT).
-      Live instance: <a href="https://artifactkit.dev">artifactkit.dev</a>. The internal server that
-      produced this page is the production one.
+      Project site: <a href="https://artifactkit.dev">artifactkit.dev</a>.
     </p>
   </section>
 
