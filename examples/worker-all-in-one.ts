@@ -26,6 +26,7 @@ import { createEventService } from '../src/application/events.ts';
 import { createWebhookService } from '../src/application/webhooks.ts';
 import { createInProcessSender } from '../src/adapters/webhook/in-process.ts';
 import { createInterest, memoryInterest } from '../src/interest/index.ts';
+import { docStoreOverState } from '../src/adapters/docstore/over-state.ts';
 import { createKvEventLog, createKvSubscriptionStore, createKvVerificationStore, createKvInviteStore, createKvAccessRequestStore, createKvAccessSettingsStore } from './erli-kv-services.ts';
 import { createResendSender } from './erli-resend-sender.ts';
 import { createResendEngagementSource } from './erli-resend-engagement.ts';
@@ -166,10 +167,15 @@ async function blobToolCall(
   }
 }
 
-async function requireBearer(env: Env, request: Request): Promise<void> {
-  const auth = authFromEnv({ ARTIFACTKIT_AUTH: env.ARTIFACTKIT_AUTH, ARTIFACTKIT_TOKENS: env.ARTIFACTKIT_TOKENS });
-  const authorization = request.headers.get('authorization');
-  await auth.authenticate(authorization === null ? {} : { authorization });
+async function requireBearer(env: Env, request: Request): Promise<Response | null> {
+  try {
+    const auth = authFromEnv({ ARTIFACTKIT_AUTH: env.ARTIFACTKIT_AUTH, ARTIFACTKIT_TOKENS: env.ARTIFACTKIT_TOKENS });
+    const authorization = request.headers.get('authorization');
+    await auth.authenticate(authorization === null ? {} : { authorization });
+    return null;
+  } catch (error) {
+    return json({ error: 'forbidden', message: error instanceof Error ? error.message : 'a bearer token is required' }, 403);
+  }
 }
 
 async function handleBlob(request: Request, env: Env, id: string): Promise<Response> {
@@ -184,17 +190,20 @@ async function handleBlob(request: Request, env: Env, id: string): Promise<Respo
     });
   }
   if (request.method === 'PUT') {
-    await requireBearer(env, request);
+    const denied = await requireBearer(env, request);
+    if (denied) return denied;
     const buf = await request.arrayBuffer();
     if (buf.byteLength > MAX_BLOB_BYTES) {
       return json({ error: `too large: ${buf.byteLength} bytes, cap is ${MAX_BLOB_BYTES}` }, 413);
     }
-    const contentType = request.headers.get('x-content-type') ?? 'application/octet-stream';
+    const rawType = request.headers.get('content-type')?.split(';')[0]?.trim();
+    const contentType = rawType || request.headers.get('x-content-type') || 'application/octet-stream';
     await kv.put(blobKey(id), buf, { metadata: { contentType, size: buf.byteLength } });
     return json({ ok: true, id, url: `/_blob/${id}`, bytes: buf.byteLength, contentType });
   }
   if (request.method === 'DELETE') {
-    await requireBearer(env, request);
+    const denied = await requireBearer(env, request);
+    if (denied) return denied;
     await kv.delete(blobKey(id));
     return json({ ok: true, deleted: id });
   }
@@ -258,6 +267,7 @@ export default {
       invites: createKvInviteStore(rawKv),
       requests: createKvAccessRequestStore(rawKv),
       access: createKvAccessSettingsStore(rawKv),
+      caps: { docs: docStoreOverState(kv.state) },
       ...(mail ? { sender: mail } : {}),
       runtime: {
         now: () => new Date(),
