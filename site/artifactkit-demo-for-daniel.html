@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>artifactkit — how it works (demo for Daniel)</title>
+<style>
+  :root{
+    --orange:#FF5E00; --navy:#1F2A44; --grey:#3D3D3D; --light:#F5F7FA; --hair:#E5E7EB;
+    --ink:#1F2A44; --dim:#6B7280; --code:#0F1626; --code-ink:#E8EDF5;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;color:var(--grey);font:16px/1.6 "Poppins",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+       -webkit-font-smoothing:antialiased}
+  .lh-wrap{max-width:960px;margin:0 auto;padding:8px 0 40px}
+  .lh-h1{font-family:"Montserrat",-apple-system,"Segoe UI",sans-serif;font-size:clamp(26px,3.4vw,38px);
+         line-height:1.12;letter-spacing:-.02em;font-weight:700;color:var(--ink);margin:6px 0 10px;max-width:26ch}
+  .lh-sub{font-size:16.5px;color:var(--dim);max-width:64ch;margin:0 0 18px}
+  .lh-h2{font-family:"Montserrat",-apple-system,"Segoe UI",sans-serif;font-size:19px;font-weight:650;
+         letter-spacing:-.01em;color:var(--ink);margin:26px 0 10px}
+  h3{font-size:14.5px;font-weight:600;color:var(--ink);margin:0 0 6px}
+  p{margin:0 0 12px}
+  .lh-dim{color:var(--dim)}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:11.5px;font-weight:600;letter-spacing:.08em;
+           text-transform:uppercase;color:var(--orange);margin-bottom:8px}
+  .eyebrow .dot{width:7px;height:7px;border-radius:50%;background:var(--orange);display:inline-block}
+  .lh-cards{display:grid;gap:10px}
+  .g2{grid-template-columns:1fr 1fr}
+  .g3{grid-template-columns:repeat(3,1fr)}
+  .lh-card{background:#fff;border:1px solid var(--hair);border-radius:12px;padding:16px 18px}
+  .lh-pill{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;
+           padding:3px 9px;border-radius:999px;background:var(--light);color:var(--dim);border:1px solid var(--hair)}
+  .lh-pill.ok{background:#EAF6EE;color:#1B7F45;border-color:#CFE9D8}
+  .lh-pill.warn{background:#FFF1E8;color:#B34700;border-color:#FFD9C2}
+  .lh-pill.bad{background:#FDECEC;color:#B42318;border-color:#F7C9C7}
+  .lh-bar{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--hair);margin:18px 0 20px;padding-bottom:0}
+  .lh-bar button{appearance:none;background:none;border:0;border-bottom:2px solid transparent;padding:9px 12px;
+                 font:600 13.5px/1 "Poppins",sans-serif;color:var(--dim);cursor:pointer;border-radius:6px 6px 0 0}
+  .lh-bar button:hover{color:var(--ink);background:var(--light)}
+  .lh-bar button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--orange)}
+  .panel[hidden]{display:none}
+  code{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--light);padding:2px 6px;
+       border-radius:5px;color:var(--navy);border:1px solid var(--hair)}
+  pre{background:var(--code);color:var(--code-ink);border-radius:10px;padding:14px 16px;margin:0 0 12px;
+      font:12.5px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto}
+  pre .c{color:#7C8AA5}
+  pre .k{color:#FF9E66}
+  pre .s{color:#9BE1B0}
+  ul{margin:0 0 14px;padding-left:20px}
+  li{margin-bottom:6px}
+  .lh-table{width:100%;border-collapse:collapse;font-size:13.5px;margin:0 0 14px}
+  .lh-table th{text-align:left;font-weight:600;color:var(--ink);font-size:11.5px;letter-spacing:.05em;
+               text-transform:uppercase;border-bottom:1px solid var(--hair);padding:8px 10px 8px 0}
+  .lh-table td{border-bottom:1px solid var(--hair);padding:9px 10px 9px 0;vertical-align:top}
+  .lh-table tr:last-child td{border-bottom:0}
+  .lh-num{font-variant-numeric:tabular-nums;font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+  .note{border-left:3px solid var(--orange);background:#FFF4EC;padding:12px 15px;border-radius:0 9px 9px 0;
+        font-size:14px;color:#5A2F16;margin:0 0 14px}
+  .lh-btn{appearance:none;border:1px solid var(--hair);background:#fff;color:var(--ink);font:600 13px/1 "Poppins",sans-serif;
+          padding:9px 14px;border-radius:8px;cursor:pointer}
+  .lh-btn:hover{border-color:#CAD1DB;background:var(--light)}
+  .lh-btn.primary{background:var(--orange);border-color:var(--orange);color:#fff}
+  .lh-btn.primary:hover{background:#E85500}
+  .lh-btn:disabled{opacity:.45;cursor:not-allowed}
+  .console{background:var(--code);color:var(--code-ink);border-radius:10px;padding:12px 14px;
+           font:12.5px/1.7 ui-monospace,Menlo,monospace;min-height:132px;white-space:pre-wrap;margin-top:12px}
+  .console .t{color:#7C8AA5}
+  .console .g{color:#9BE1B0}
+  .console .r{color:#FF9E66}
+  footer{margin-top:34px;border-top:1px solid var(--hair);padding-top:16px;color:var(--dim);font-size:12.5px;
+         display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between}
+  a{color:var(--orange);text-decoration:none;border-bottom:1px solid rgba(255,94,0,.35)}
+  svg{display:block;width:100%;height:auto}
+  @media (max-width:860px){
+    .g2,.g3{grid-template-columns:1fr}
+    .lh-table, .lh-table tbody, .lh-table tr, .lh-table td{display:block;width:100%}
+    .lh-table thead{display:none}
+    .lh-table tr{border:1px solid var(--hair);border-radius:10px;margin-bottom:10px;padding:6px 12px}
+    .lh-table td{border:0;padding:6px 0}
+    .lh-table td::before{content:attr(data-label);display:block;font-size:10.5px;letter-spacing:.06em;
+      text-transform:uppercase;color:var(--dim);margin-bottom:1px}
+  }
+</style>
+</head>
+<body>
+<div class="lh-wrap">
+
+  <div class="eyebrow"><span class="dot"></span>artifactkit · demo for Daniel</div>
+  <h1>An agent publishes one HTML file. Everything else is bookkeeping.</h1>
+  <p class="lh-sub">
+    artifactkit is the server behind Left Hook's artifacts: an agent hands over a self-contained page,
+    gets back a versioned URL, can update it in place, and can    hand out a link. This page exists to be one of
+    those artifacts: publish it through the seven tools below and it lands under the same policy that
+    stops it reaching the network.
+  </p>
+
+  <div class="lh-bar" role="tablist" aria-label="Sections">
+    <button role="tab" aria-selected="true" data-tab="loop">The loop</button>
+    <button role="tab" aria-selected="false" data-tab="safety">Why it's safe</button>
+    <button role="tab" aria-selected="false" data-tab="versions">Versions &amp; sharing</button>
+    <button role="tab" aria-selected="false" data-tab="extend">Extending it</button>
+    <button role="tab" aria-selected="false" data-tab="use">Use it</button>
+  </div>
+
+  <!-- ============ 1. LOOP ============ -->
+  <section class="panel" id="p-loop" role="tabpanel">
+    <div class="lh-cards g3">
+      <div class="lh-card">
+        <span class="lh-pill">1 · publish</span>
+        <h3 style="margin-top:10px">One file in</h3>
+        <p class="lh-dim" style="margin:0;font-size:13.5px">Title plus HTML. You get an id, a version
+        <span class="lh-num">1</span>, a byte count and a URL. Nothing is rendered on the server.</p>
+      </div>
+      <div class="lh-card">
+        <span class="lh-pill">2 · update</span>
+        <h3 style="margin-top:10px">Append a version</h3>
+        <p class="lh-dim" style="margin:0;font-size:13.5px">Updates carry the version they were based on.
+        A stale write is refused and told the current number.</p>
+      </div>
+      <div class="lh-card">
+        <span class="lh-pill">3 · share</span>
+        <h3 style="margin-top:10px">Hand out a link</h3>
+        <p class="lh-dim" style="margin:0;font-size:13.5px">A 43-character capability URL, no login.
+        Revocable, rotatable, and it always serves the current version.</p>
+      </div>
+    </div>
+
+    <h2 class="lh-h2">The guard, played out</h2>
+    <p class="lh-dim" style="margin-bottom:12px">
+      Two agents edit the same artifact at the same time. One wins; the other is told what it missed.
+      Press the buttons — the state machine below is the same rule the server enforces.
+    </p>
+    <div class="lh-card">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button class="lh-btn primary" id="btn-pub">Publish v1</button>
+        <button class="lh-btn" id="btn-upd" disabled>Update from v<span id="base">1</span></button>
+        <button class="lh-btn" id="btn-race" disabled>Two writers race</button>
+        <button class="lh-btn" id="btn-reset">Reset</button>
+        <span style="margin-left:auto" class="lh-pill" id="state-pill">no artifact</span>
+      </div>
+      <div class="console" id="log"><span class="t">// awaiting artifact_publish</span></div>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      The point of the guard isn't politeness. Two agents publishing in the same minute is normal;
+      a silent overwrite is how a reader ends up looking at a plan that was replaced under them.
+    </div>
+  </section>
+
+  <!-- ============ 2. SAFETY ============ -->
+  <section class="panel" id="p-safety" role="tabpanel" hidden>
+    <h2 class="lh-h2" style="margin-top:0">The page is treated as hostile</h2>
+    <p class="lh-dim">
+      An agent wrote the HTML, so the server assumes nothing good about it. Every artifact is served with
+      <code>connect-src 'none'</code> and a <code>sandbox allow-scripts</code> opaque origin: no fetch, no
+      WebSocket, no cookies, no access to a real origin's storage.
+    </p>
+
+    <div class="lh-card" style="margin-bottom:14px">
+      <h3>Try it — this page cannot reach the network</h3>
+      <p class="lh-dim" style="font-size:13.5px;margin:6px 0 10px">
+        Same document, real browser, real CSP. The call is attempted from inside the artifact:
+      </p>
+      <button class="lh-btn" id="btn-probe">fetch("https://api.github.com/zen")</button>
+      <div class="console" id="probe-log" style="min-height:96px"><span class="t">// nothing attempted yet</span></div>
+      <p class="lh-dim" style="font-size:12px;margin:8px 0 0">
+        Only bites when the page is served as an artifact. Opened from disk or a normal host, the request
+        goes through — which is exactly why the share link is the honest demo.
+      </p>
+    </div>
+
+    <div class="lh-cards g2">
+      <div class="lh-card">
+        <h3>Refused at publish time, in words</h3>
+        <p class="lh-dim" style="font-size:13.5px;margin:0">The validator reads the HTML before it is
+        stored: one complete document, inline assets, under 512 KB, libraries only from a CDN allowlist.
+        A page that would need the network is rejected with a reason an agent can act on — not a stack
+        trace, not a silent strip.</p>
+      </div>
+      <div class="lh-card">
+        <h3>What a page therefore cannot do</h3>
+        <ul style="font-size:13.5px;margin:0;color:var(--dim)">
+          <li>call your API, or any API</li>
+          <li>set a cookie or read one</li>
+          <li>write a comment (the chrome does that)</li>
+          <li>remember anything — unless the chrome writes it for the page</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      The last point is the interesting one. State and comments are not exceptions to the policy —
+      they run over <code>postMessage</code> to the trusted viewer chrome, which holds the session and
+      makes the HTTP call. The artifact never learns a URL or a credential.
+    </div>
+  </section>
+
+  <!-- ============ 3. VERSIONS ============ -->
+  <section class="panel" id="p-versions" role="tabpanel" hidden>
+    <h2 class="lh-h2" style="margin-top:0">Seven tools, two kinds of link</h2>
+    <table class="lh-table">
+      <thead><tr><th>Tool</th><th>What it does</th><th>Returns</th></tr></thead>
+      <tbody>
+        <tr><td data-label="Tool"><code>artifact_publish</code></td><td data-label="What it does">Creates a new artifact. Cannot update one — it always mints a new id.</td><td data-label="Returns">id, version, url, bytes</td></tr>
+        <tr><td data-label="Tool"><code>artifact_update</code></td><td data-label="What it does">Appends a version, guarded by <code>expectedVersion</code></td><td data-label="Returns">version, or a refusal naming the current one</td></tr>
+        <tr><td data-label="Tool"><code>artifact_get</code></td><td data-label="What it does">Reads metadata and the version list</td><td data-label="Returns">artifact + versions[]</td></tr>
+        <tr><td data-label="Tool"><code>artifact_list</code></td><td data-label="What it does">Lists what this owner has published</td><td data-label="Returns">summaries, newest first</td></tr>
+        <tr><td data-label="Tool"><code>artifact_share</code></td><td data-label="What it does">Mints (or returns) the public capability link; <code>rotate</code> kills the old one</td><td data-label="Returns">shareUrl</td></tr>
+        <tr><td data-label="Tool"><code>artifact_unshare</code></td><td data-label="What it does">Revokes the link without deleting the artifact</td><td data-label="Returns">shared: false</td></tr>
+        <tr><td data-label="Tool"><code>artifact_delete</code></td><td data-label="What it does">Removes the artifact and its versions</td><td data-label="Returns">versionsDeleted</td></tr>
+      </tbody>
+    </table>
+
+    <div class="lh-cards g2">
+      <div class="lh-card">
+        <h3>Staff view — short-lived token</h3>
+        <p class="lh-dim" style="font-size:13.5px;margin:0 0 8px">For people already inside the workspace.
+        An HMAC-signed token scoped to one artifact id, valid for minutes, minted per view.</p>
+        <p class="lh-num" style="margin:0;font-size:12px;color:var(--dim)">/v/&lt;id&gt;?t=&lt;b64url({id,exp})&gt;.&lt;hmac&gt;</p>
+      </div>
+      <div class="lh-card">
+        <h3>Share — a capability, not a login</h3>
+        <p class="lh-dim" style="font-size:13.5px;margin:0 0 8px">43 random characters, no account, no
+        cookie. Anyone with it reads the current version; revoking it does not touch the page.</p>
+        <p class="lh-num" style="margin:0;font-size:12px;color:var(--dim)">/s/&lt;43 chars&gt;</p>
+      </div>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      Publishing and updating are deliberately different verbs. A tool that "publishes with an id" would
+      quietly create duplicates the first time an agent guessed wrong; making the update a separate,
+      version-checked call means a mistake is a refusal you can read.
+    </div>
+  </section>
+
+  <!-- ============ 4. EXTEND ============ -->
+  <section class="panel" id="p-extend" role="tabpanel" hidden>
+    <h2 class="lh-h2" style="margin-top:0">A hexagonal core, so the storage is your choice</h2>
+    <p class="lh-dim">
+      <code>domain/</code> imports nothing but itself, <code>application/</code> imports domain and ports,
+      and only adapters know a filesystem or a database exists. Swap the store, the signer, the event
+      sink or the comment backend without touching a rule.
+    </p>
+    <table class="lh-table">
+      <thead><tr><th>Port</th><th>What the core needs</th><th>Shipped</th></tr></thead>
+      <tbody>
+        <tr><td data-label="Port"><code>ArtifactStore</code></td><td data-label="Needs">metadata + share index, with capabilities</td><td data-label="Shipped">memory · fs · Cloudflare KV · Postgres</td></tr>
+        <tr><td data-label="Port"><code>BodyStore</code></td><td data-label="Needs">version bodies keyed <code>&lt;id&gt;/&lt;version&gt;</code></td><td data-label="Shipped">memory · fs · KV · Postgres</td></tr>
+        <tr><td data-label="Port"><code>CommentStore</code></td><td data-label="Needs">threads and comments</td><td data-label="Shipped">memory · fs · KV · Postgres</td></tr>
+        <tr><td data-label="Port"><code>TokenSigner</code></td><td data-label="Needs">sign / verify a view token</td><td data-label="Shipped">HMAC — swap for KMS</td></tr>
+        <tr><td data-label="Port"><code>EventSink</code></td><td data-label="Needs">published · updated · shared · unshared</td><td data-label="Shipped">console · collecting · PostHog · OTLP</td></tr>
+        <tr><td data-label="Port"><code>Lock</code></td><td data-label="Needs">optional per-key serialisation</td><td data-label="Shipped">in-process</td></tr>
+      </tbody>
+    </table>
+
+    <h2 class="lh-h2">Backends are not equivalent, and they say so</h2>
+    <table class="lh-table">
+      <thead><tr><th>Capability</th><th>Memory</th><th>fs</th><th>KV</th><th>Postgres</th></tr></thead>
+      <tbody>
+        <tr><td data-label="Capability"><code>atomicConditionalWrite</code></td><td data-label="Memory"><span class="lh-pill ok">yes</span></td><td data-label="fs"><span class="lh-pill warn">no · uses Lock</span></td><td data-label="KV"><span class="lh-pill bad">refused</span></td><td data-label="Postgres"><span class="lh-pill ok">yes</span></td></tr>
+        <tr><td data-label="Capability"><code>consistentListings</code></td><td data-label="Memory"><span class="lh-pill ok">yes</span></td><td data-label="fs"><span class="lh-pill ok">yes</span></td><td data-label="KV"><span class="lh-pill warn">eventual</span></td><td data-label="Postgres"><span class="lh-pill ok">yes</span></td></tr>
+        <tr><td data-label="Capability"><code>transactionalBodies</code></td><td data-label="Memory"><span class="lh-pill ok">yes</span></td><td data-label="fs"><span class="lh-pill warn">no</span></td><td data-label="KV"><span class="lh-pill warn">no</span></td><td data-label="Postgres"><span class="lh-pill ok">yes</span></td></tr>
+      </tbody>
+    </table>
+    <div class="note">
+      KV <em>refuses</em> compare-and-set rather than degrading to last-write-wins. One writer is fine on
+      KV; several agents on one artifact need Postgres. The conformance suite runs against every adapter,
+      so "honest about what changes" is a test, not a README promise.
+    </div>
+  </section>
+
+  <!-- ============ 5. USE ============ -->
+  <section class="panel" id="p-use" role="tabpanel" hidden>
+    <h2 class="lh-h2" style="margin-top:0">Three ways in</h2>
+    <div class="lh-cards g2">
+      <div class="lh-card">
+        <h3>MCP — what an agent uses</h3>
+<pre><span class="c">// mounted in any MCP server</span>
+registerArtifactTools(server, deps, {
+  auth: delegatedAuth(),
+  baseUrl: <span class="s">'https://artifactkit.dev'</span>
+})</pre>
+      </div>
+      <div class="lh-card">
+        <h3>CLI — from a shell or CI</h3>
+<pre><span class="k">npx</span> artifactkit publish ./q1.html \
+  --title <span class="s">"Q1 plan"</span>
+<span class="k">npx</span> artifactkit share art_…</pre>
+      </div>
+    </div>
+
+    <h2 class="lh-h2">REST</h2>
+<pre><span class="k">POST</span> /api/artifacts        { title, html }
+<span class="k">POST</span> /api/artifacts/:id/versions   { html, expectedVersion }
+<span class="k">GET</span>  /api/artifacts/:id
+<span class="k">POST</span> /api/artifacts/:id/share
+<span class="k">GET</span>  /s/:token            <span class="c">// the page, no cookies</span>
+<span class="k">GET</span>  /api/artifacts/:id/events?after=812&amp;wait=25</pre>
+
+    <h2 class="lh-h2">State, for pages that need to remember</h2>
+<pre><span class="c">// written by the chrome on the page's behalf</span>
+<span class="k">await</span> artifactkit.storage.set(<span class="s">'quiz:state'</span>, JSON.stringify(state));
+<span class="k">const</span> row = <span class="k">await</span> artifactkit.storage.get(<span class="s">'quiz:state'</span>);
+<span class="k">await</span> artifactkit.storage.set(<span class="s">'doc'</span>, next, { expectRev: row.rev });</pre>
+
+    <div class="note">
+      Every mutation also lands on an activity cursor (<code>GET …/events?after=</code>), which is how a
+      session, a page or a webhook sender follows an artifact without a websocket. Events carry the id and
+      the version — never the HTML, never what a reader typed.
+    </div>
+
+    <p class="lh-dim" style="font-size:13.5px;margin-top:16px">
+      Source: <a href="https://github.com/lefthookhq/artifactkit">github.com/lefthookhq/artifactkit</a> (MIT).
+      Live instance: <a href="https://artifactkit.dev">artifactkit.dev</a>. The internal server that
+      produced this page is the production one.
+    </p>
+  </section>
+
+  <footer>
+    <span>artifactkit · the demo is the thing, once this page is an artifact</span>
+    <span>Left Hook · <span id="built"></span></span>
+  </footer>
+</div>
+
+<script>
+  // ---- tabs
+  var bar = document.querySelector('.lh-bar');
+  bar.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-tab]');
+    if (!b) return;
+    [].forEach.call(bar.querySelectorAll('button'), function (x) {
+      x.setAttribute('aria-selected', x === b ? 'true' : 'false');
+    });
+    [].forEach.call(document.querySelectorAll('.panel'), function (p) {
+      p.hidden = p.id !== 'p-' + b.dataset.tab;
+    });
+  });
+
+  document.getElementById('built').textContent = 'built ' + new Date().toISOString().slice(0, 10);
+
+  // ---- version guard simulator
+  var log = document.getElementById('log');
+  var pill = document.getElementById('state-pill');
+  var baseEl = document.getElementById('base');
+  var st = { version: 0, id: null };
+
+  function line(txt, cls) {
+    if (log.dataset.blank !== '0') { log.innerHTML = ''; log.dataset.blank = '0'; }
+    var d = document.createElement('div');
+    if (cls) d.className = cls;
+    d.textContent = txt;
+    log.appendChild(d);
+  }
+  function sync() {
+    document.getElementById('btn-upd').disabled = st.version === 0;
+    document.getElementById('btn-race').disabled = st.version === 0;
+    baseEl.textContent = st.version || 1;
+    if (st.version === 0) { pill.className = 'lh-pill'; pill.textContent = 'no artifact'; }
+    else { pill.className = 'lh-pill ok'; pill.textContent = st.id + ' · v' + st.version; }
+  }
+  function rid() {
+    var a = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    var s = '';
+    for (var i = 0; i < 22; i++) s += a[Math.floor(Math.random() * a.length)];
+    return s;
+  }
+
+  document.getElementById('btn-pub').addEventListener('click', function () {
+    st.id = rid(); st.version = 1;
+    line('// artifact_publish', 't');
+    line('→ { id: "' + st.id + '", version: 1, bytes: 18422 }', 'g');
+    line('  url: /v/' + st.id + '  (staff, signed token)', 't');
+    sync();
+  });
+
+  document.getElementById('btn-upd').addEventListener('click', function () {
+    var from = st.version;
+    st.version += 1;
+    line('// artifact_update  expectedVersion=' + from, 't');
+    line('→ 200  version ' + st.version + ' appended (' + (15000 + st.version * 900) + ' bytes)', 'g');
+    sync();
+  });
+
+  document.getElementById('btn-race').addEventListener('click', function () {
+    var from = st.version;
+    st.version += 1;
+    line('// two writers, both based on v' + from, 't');
+    line('  writer A → 200  version ' + st.version + ' stored', 'g');
+    line('  writer B → 409  conflict · current version is ' + st.version, 'r');
+    line('            "re-read and re-issue with expectedVersion=' + st.version + '"', 't');
+    line('  A\'s page survives; B is told exactly what it missed.', 't');
+    sync();
+  });
+
+  document.getElementById('btn-reset').addEventListener('click', function () {
+    st = { version: 0, id: null };
+    log.innerHTML = '<span class="t">// awaiting artifact_publish</span>';
+    sync();
+  });
+
+  // ---- CSP probe
+  document.getElementById('btn-probe').addEventListener('click', function () {
+    var out = document.getElementById('probe-log');
+    out.textContent = '';
+    function p(txt, cls) {
+      var d = document.createElement('div');
+      if (cls) d.className = cls;
+      d.textContent = txt;
+      out.appendChild(d);
+    }
+    p('// fetch("https://api.github.com/zen")', 't');
+    try {
+      fetch('https://api.github.com/zen', { mode: 'cors', cache: 'no-store' })
+        .then(function (r) { p('→ 200 · ' + r.status + ' — this page is NOT under the artifact CSP', 'r'); })
+        .catch(function (err) {
+          p('→ blocked: ' + (err && err.message ? err.message : String(err)), 'g');
+          p('  no request left the browser. connect-src \'none\'.', 't');
+        });
+    } catch (err) {
+      p('→ threw synchronously: ' + err.message, 'g');
+    }
+  });
+
+  sync();
+</script>
+</body>
+</html>
