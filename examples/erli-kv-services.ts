@@ -142,3 +142,186 @@ export function createKvSubscriptionStore(kv: RawKV): SubscriptionStore {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// KV-backed VerificationCodeStore / InviteStore / AccessRequestStore so the
+// email-gated routes (codes, invites, access requests) light up on the
+// free-tier deployment. Same single-writer caveat as the event log.
+
+import type { VerificationCodeStore, InviteStore, AccessRequestStore } from '../src/ports/index.ts';
+import type { IssuedVerificationCode } from '../src/ports/verification-store.ts';
+import type { AccessRequest, AccessRequestStatus } from '../src/ports/access-request-store.ts';
+import type { InviteRecord } from '../src/domain/invite.ts';
+import type { RecordInviteInput, RecordViewInput, MarkEngagementInput } from '../src/ports/invite-store.ts';
+
+const MAXCodeAttempts = 6;
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const emailKey = (email: string) => email.toLowerCase().replace(/[^a-z0-9._@-]/g, '_');
+
+export function createKvVerificationStore(kv: RawKV): VerificationCodeStore {
+  const key = (artifactId: string, email: string) => `vcode/${artifactId}/${emailKey(email)}`;
+  interface CodeRow { readonly codeHash: string; readonly expiresAt: string; readonly attempts: number }
+  return {
+    async issue({ artifactId, email, ttlSeconds }): Promise<IssuedVerificationCode> {
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      const codeHash = await sha256Hex(`${artifactId}|${email}|${code}`);
+      const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
+      await kv.put(key(artifactId, email), JSON.stringify({ codeHash, expiresAt, attempts: 0 } satisfies CodeRow));
+      return { code, expiresAt };
+    },
+    async consume({ artifactId, email, code }) {
+      const k = key(artifactId, email);
+      const raw = await kv.get(k, 'text');
+      if (!raw) return false;
+      const record = JSON.parse(raw) as CodeRow;
+      if (new Date(record.expiresAt).getTime() < Date.now()) {
+        await kv.delete(k);
+        return false;
+      }
+      const codeHash = await sha256Hex(`${artifactId}|${email}|${code}`);
+      if (record.codeHash === codeHash) {
+        await kv.delete(k);
+        return record.attempts < MAXCodeAttempts;
+      }
+      await kv.put(k, JSON.stringify({ ...record, attempts: record.attempts + 1 }));
+      return false;
+    },
+    async revoke({ artifactId, email }) {
+      const k = key(artifactId, email);
+      const raw = await kv.get(k, 'text');
+      await kv.delete(k);
+      return raw !== null;
+    },
+  };
+}
+
+export function createKvInviteStore(kv: RawKV): InviteStore {
+  const prefix = 'invite/';
+  const short = (tokenHash: string) => tokenHash.slice(0, 32);
+
+  const find = async (tokenHash: string): Promise<{ key: string; record: InviteRecord } | null> => {
+    const page = await kv.list({ prefix });
+    const suffix = `/${short(tokenHash)}`;
+    for (const entry of page.keys) {
+      if (!entry.name.endsWith(suffix)) continue;
+      const raw = await kv.get(entry.name, 'text');
+      if (raw) return { key: entry.name, record: JSON.parse(raw) as InviteRecord };
+    }
+    return null;
+  };
+
+  return {
+    async record(input: RecordInviteInput) {
+      const key = `${prefix}${input.artifactId}/${short(input.tokenHash)}`;
+      const existing = await kv.get(key, 'text');
+      if (existing) return null;
+      const record: InviteRecord = {
+        inviteId: `inv_${crypto.randomUUID().slice(0, 12)}`,
+        artifactId: input.artifactId,
+        email: input.email,
+        role: input.role,
+        tokenHash: input.tokenHash,
+        sentAt: input.sentAt ?? new Date().toISOString(),
+        expiresAt: input.expiresAt,
+        openedAt: null,
+        clickedAt: null,
+        viewCount: 0,
+        lastViewAt: null,
+      };
+      await kv.put(key, JSON.stringify(record));
+      return record;
+    },
+    async byTokenHash(tokenHash: string) {
+      const found = await find(tokenHash);
+      return found?.record ?? null;
+    },
+    async list(artifactId, options) {
+      const page = await kv.list({ prefix: `${prefix}${artifactId}/` });
+      const out: InviteRecord[] = [];
+      for (const entry of page.keys) {
+        const raw = await kv.get(entry.name, 'text');
+        if (raw) out.push(JSON.parse(raw) as InviteRecord);
+      }
+      out.sort((a, b) => b.sentAt.localeCompare(a.sentAt));
+      const email = options?.email;
+      const narrowed = email === undefined ? out : out.filter((r) => r.email === email.toLowerCase());
+      const limit = options?.limit;
+      return limit === undefined ? narrowed : narrowed.slice(0, limit);
+    },
+    async recordView(input: RecordViewInput) {
+      if (input.tokenHash === null) return;
+      const found = await find(input.tokenHash);
+      if (!found) return;
+      const { key, record } = found;
+      const at = input.at ?? new Date().toISOString();
+      await kv.put(key, JSON.stringify({
+        ...record,
+        viewCount: record.viewCount + 1,
+        lastViewAt: at,
+        openedAt: record.openedAt ?? at,
+      } satisfies InviteRecord));
+    },
+    async markEngagement(input: MarkEngagementInput) {
+      const page = await kv.list({ prefix });
+      const email = input.email.toLowerCase();
+      for (const entry of page.keys) {
+        const raw = await kv.get(entry.name, 'text');
+        if (!raw) continue;
+        const record = JSON.parse(raw) as InviteRecord;
+        if (record.email !== email) continue;
+        if (input.artifactId !== null && input.artifactId !== undefined && record.artifactId !== input.artifactId) continue;
+        const at = input.at;
+        await kv.put(entry.name, JSON.stringify({
+          ...record,
+          openedAt: input.kind === 'opened' || input.kind === 'clicked' ? (record.openedAt ?? at) : record.openedAt,
+          clickedAt: input.kind === 'clicked' ? (record.clickedAt ?? at) : record.clickedAt,
+        } satisfies InviteRecord));
+        return true;
+      }
+      return false;
+    },
+  };
+}
+
+export function createKvAccessRequestStore(kv: RawKV): AccessRequestStore {
+  const prefix = 'areq/';
+  const key = (artifactId: string, email: string) => `${prefix}${artifactId}/${emailKey(email)}`;
+
+  const listArtifact = async (artifactId: string): Promise<AccessRequest[]> => {
+    const page = await kv.list({ prefix: `${prefix}${artifactId}/` });
+    const out: AccessRequest[] = [];
+    for (const entry of page.keys) {
+      const raw = await kv.get(entry.name, 'text');
+      if (raw) out.push(JSON.parse(raw) as AccessRequest);
+    }
+    out.sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
+    return out;
+  };
+
+  return {
+    async put(request: AccessRequest) {
+      await kv.put(key(request.artifactId, request.email), JSON.stringify(request));
+    },
+    async get(artifactId, email) {
+      const raw = await kv.get(key(artifactId, email), 'text');
+      return raw ? (JSON.parse(raw) as AccessRequest) : null;
+    },
+    async list(artifactId, options): Promise<readonly AccessRequest[]> {
+      const all = await listArtifact(artifactId);
+      const status: AccessRequestStatus | undefined = options?.status;
+      const filtered = status === undefined ? all : all.filter((r) => r.status === status);
+      const limit = options?.limit;
+      return limit === undefined ? filtered : filtered.slice(0, limit);
+    },
+    async removeArtifact(artifactId) {
+      const all = await listArtifact(artifactId);
+      for (const request of all) await kv.delete(key(artifactId, request.email));
+      return all.length;
+    },
+  };
+}
