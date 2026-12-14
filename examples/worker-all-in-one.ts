@@ -245,7 +245,7 @@ export default {
       },
     });
     const mail = env.RESEND_API_KEY
-      ? createResendSender({ apiKey: env.RESEND_API_KEY, from: env.RESEND_FROM ?? 'noreply@help.erlinerd.com', brand: 'erli artifacts' })
+      ? createResendSender({ apiKey: env.RESEND_API_KEY, from: env.RESEND_FROM ?? 'noreply@help.erlinerd.com', brand: 'Erli Artifacts' })
       : undefined;
     const deps: Deps = {
       store: kv.store,
@@ -285,7 +285,7 @@ export default {
       frameAncestors: [],
       baseUrl: env.ARTIFACTS_HOST ? `https://${env.ARTIFACTS_HOST}` : '',
       interest: createInterest(memoryInterest()),
-      home: { brand: 'erli artifacts' },
+      home: { brand: 'Erli Artifacts' },
       ...(env.RESEND_WEBHOOK_SECRET
         ? { engagement: { resend: createResendEngagementSource({ signingSecret: env.RESEND_WEBHOOK_SECRET }) } }
         : {}),
