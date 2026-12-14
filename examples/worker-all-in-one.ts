@@ -29,6 +29,8 @@ import { createInterest, memoryInterest } from '../src/interest/index.ts';
 import { createKvEventLog, createKvSubscriptionStore, createKvVerificationStore, createKvInviteStore, createKvAccessRequestStore, createKvAccessSettingsStore } from './erli-kv-services.ts';
 import { createResendSender } from './erli-resend-sender.ts';
 import { createResendEngagementSource } from './erli-resend-engagement.ts';
+import { applyEngagement } from '../src/application/invites.ts';
+import { DomainError } from '../src/domain/errors.ts';
 import type { Deps } from '../src/application/artifacts.ts';
 
 export interface Env {
@@ -293,6 +295,28 @@ export default {
         codeTransaction: 'access-code',
       },
     });
+    // Upstream's createApp never forwards `engagement` to the API handler (its own read-only
+    // deployment has no use for it), so the inbound webhook route would answer 404 even when
+    // sources are configured. Serve it here with the same semantics as src/http/api.ts: verify
+    // before parsing, drop non-engagement events, answer errors without leaking details.
+    if (url.pathname.startsWith('/api/inbound/engagement/') && env.RESEND_WEBHOOK_SECRET) {
+      const source = createResendEngagementSource({ signingSecret: env.RESEND_WEBHOOK_SECRET });
+      if (request.method !== 'POST') {
+        return json({ error: 'method_not_allowed', message: 'POST only' }, 405, { allow: 'POST' });
+      }
+      try {
+        const rawBody = await request.text();
+        const event = await source.read({ url, headers: request.headers, rawBody });
+        if (!event) return json({ ok: true, ignored: true });
+        return json({ ok: true, matched: await applyEngagement(deps, event) });
+      } catch (error) {
+        const status = error instanceof DomainError && error.code === 'forbidden' ? 403 : 400;
+        return json(
+          { error: error instanceof DomainError ? error.code : 'invalid', message: error instanceof Error ? error.message : 'delivery rejected' },
+          status,
+        );
+      }
+    }
     return app(request);
   },
 };
