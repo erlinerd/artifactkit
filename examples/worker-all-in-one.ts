@@ -210,6 +210,106 @@ async function handleBlob(request: Request, env: Env, id: string): Promise<Respo
   return json({ error: 'method not allowed' }, 405, { allow: 'GET, PUT, DELETE' });
 }
 
+/** GET /_blob (exact): the file index for the browser page. Bearer-protected. */
+async function handleBlobList(request: Request, env: Env): Promise<Response> {
+  const denied = await requireBearer(env, request);
+  if (denied) return denied;
+  const kv = env.ARTIFACTS as unknown as BlobKV;
+  const page = await kv.list({ prefix: 'blob/' });
+  const files = [];
+  let cursor = page.list_complete ? undefined : page.cursor;
+  for (const entry of page.keys) {
+    const id = entry.name.slice('blob/'.length);
+    const metadata = (entry.metadata ?? {}) as { contentType?: string; size?: number };
+    files.push({ id, url: `/_blob/${id}`, contentType: metadata.contentType ?? 'application/octet-stream', bytes: metadata.size ?? 0 });
+  }
+  // The list call above can return more pages; walk them (bounded, KV free tier listings are small).
+  for (let guard = 0; guard < 20 && cursor; guard += 1) {
+    const next = await kv.list({ prefix: 'blob/', cursor });
+    for (const entry of next.keys) {
+      const id = entry.name.slice('blob/'.length);
+      const metadata = (entry.metadata ?? {}) as { contentType?: string; size?: number };
+      files.push({ id, url: `/_blob/${id}`, contentType: metadata.contentType ?? 'application/octet-stream', bytes: metadata.size ?? 0 });
+    }
+    if (next.list_complete) break;
+    cursor = next.cursor;
+  }
+  files.sort((a, b) => a.id.localeCompare(b.id));
+  return json({ files, count: files.length });
+}
+
+/** GET /files?token=<bearer>: a minimal file browser over the blob store. */
+export function renderFilesPage(origin: string, token: string): Response {
+  const page = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Erli Artifacts · files</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#0e0e11;color:#e8e8ed;font:14px/1.5 -apple-system,system-ui,sans-serif;padding:2rem}
+header{display:flex;align-items:baseline;gap:.75rem;margin-bottom:1.5rem}
+h1{font-size:1.05rem;margin:0;font-weight:600}
+header small{color:#6e6e78}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.card{background:#17171b;border:1px solid #26262c;border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.preview{height:150px;display:grid;place-items:center;background:#101014;position:relative}
+.preview img{max-width:100%;max-height:100%;object-fit:contain}
+.preview .icon{font-size:2.2rem;opacity:.55}
+.meta{padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.name{font-weight:600;font-size:13px;word-break:break-all}
+.sub{color:#8a8a94;font-size:11.5px}
+.actions{display:flex;gap:8px;margin-top:2px}
+button{background:#26262c;color:#e8e8ed;border:0;border-radius:7px;padding:5px 10px;font-size:12px;cursor:pointer}
+button:hover{background:#33333a}
+button.del:hover{background:#5c2b2b}
+.empty{color:#6e6e78;padding:3rem 0;text-align:center}
+.empty code{background:#26262c;padding:2px 7px;border-radius:5px;font-size:12px}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#26262c;border-radius:8px;padding:8px 16px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+</style></head><body>
+<header><h1>Files</h1><small id="count">loading…</small></header>
+<div class="grid" id="grid"></div><div class="empty" id="empty" hidden>No files yet. Upload with <code>PUT /_blob/&lt;name&gt;</code> or the MCP <code>artifact_blob_put</code> tool.</div>
+<div id="toast"></div>
+<script>
+const TOKEN = ${JSON.stringify(token)};
+const ORIGIN = ${JSON.stringify(origin)};
+const escape = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const bytesLabel = (b) => b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
+const isImage = (t) => t.startsWith('image/');
+const isMedia = (t) => t.startsWith('audio/') || t.startsWith('video/') || t === 'application/pdf';
+const toast = (msg) => { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1600); };
+async function load() {
+  const res = await fetch(ORIGIN + '/_blob', { headers: { authorization: 'Bearer ' + TOKEN } });
+  const data = await res.json();
+  const grid = document.getElementById('grid');
+  const files = data.files || [];
+  document.getElementById('count').textContent = files.length + ' file' + (files.length === 1 ? '' : 's');
+  document.getElementById('empty').hidden = files.length > 0;
+  grid.innerHTML = files.map((f) => {
+    const previewHtml = isImage(f.contentType)
+      ? '<img loading="lazy" src="' + escape(f.url) + '" alt="">'
+      : '<span class="icon">' + (f.contentType.startsWith('audio/') ? '♪' : f.contentType.startsWith('video/') ? '▶' : f.contentType === 'application/pdf' ? 'PDF' : '◈') + '</span>';
+    return '<div class="card" data-id="' + escape(f.id) + '">' +
+      '<div class="preview">' + previewHtml + '</div>' +
+      '<div class="meta"><span class="name">' + escape(f.id) + '</span>' +
+      '<span class="sub">' + escape(f.contentType) + ' · ' + bytesLabel(f.bytes) + '</span>' +
+      '<div class="actions"><button onclick="copyUrl(this)" data-url="' + escape(ORIGIN + f.url) + '">Copy link</button>' +
+      (isImage(f.contentType) || isMedia(f.contentType) ? '<button onclick="window.open(\'' + escape(f.url) + '\',\'_blank\')">Open</button>' : '') +
+      '<button class="del" onclick="del(this)" data-id="' + escape(f.id) + '">Delete</button></div></div></div>';
+  }).join('');
+}
+async function copyUrl(btn) { try { await navigator.clipboard.writeText(btn.dataset.url); toast('Link copied'); } catch { toast(btn.dataset.url); } }
+async function del(btn) {
+  if (!confirm('Delete ' + btn.dataset.id + '?')) return;
+  const res = await fetch(ORIGIN + '/_blob/' + encodeURIComponent(btn.dataset.id), { method: 'DELETE', headers: { authorization: 'Bearer ' + TOKEN } });
+  if (res.ok) { btn.closest('.card').remove(); toast('Deleted'); const c = document.getElementById('count'); c.textContent = Math.max(0, (parseInt(c.textContent) || 1) - 1) + ' files'; }
+  else toast('Delete failed (' + res.status + ')');
+}
+load();
+</script></body></html>`;
+  return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
 // ---------------------------------------------------------------------------
 // Worker entry
 // ---------------------------------------------------------------------------
@@ -222,7 +322,7 @@ export default {
       return json({
         ok: true,
         service: 'artifactkit',
-        routes: ['/v/:id?t=', '/s/:token', '/mcp', '/_blob/:id', '/api', '/docs', '/openapi.json'],
+        routes: ['/v/:id?t=', '/s/:token', '/mcp', '/_blob/:id', '/files?token=', '/api', '/docs', '/openapi.json'],
         host: env.ARTIFACTS_HOST ?? null,
       });
     }
@@ -232,6 +332,23 @@ export default {
         status: 503,
         headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
       });
+    }
+
+    if (url.pathname === '/_blob') {
+      return handleBlobList(request, env);
+    }
+
+    if (url.pathname === '/files') {
+      if (request.method !== 'GET') return json({ error: 'method_not_allowed', message: 'GET only' }, 405, { allow: 'GET' });
+      const token = url.searchParams.get('token') ?? '';
+      if (!token) return json({ error: 'forbidden', message: 'append ?token=<your bearer token>' }, 403);
+      const auth = authFromEnv({ ARTIFACTKIT_AUTH: env.ARTIFACTKIT_AUTH, ARTIFACTKIT_TOKENS: env.ARTIFACTKIT_TOKENS });
+      try {
+        await auth.authenticate({ authorization: `Bearer ${token}` });
+      } catch {
+        return json({ error: 'forbidden', message: 'bad token' }, 403);
+      }
+      return renderFilesPage(url.origin, token);
     }
 
     if (url.pathname.startsWith('/_blob/')) {
