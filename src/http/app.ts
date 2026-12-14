@@ -19,6 +19,7 @@ export function createApp(options: AppOptions): (request: Request) => Promise<Re
   const api = createApiHandler({
     deps: options.deps,
     auth: options.auth,
+    embeds: options.gate?.enabled !== true,
     ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
   });
   const artifacts = createArtifactHandler(options);

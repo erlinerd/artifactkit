@@ -1,4 +1,5 @@
 export * from './domain/artifact/artifact.ts';
+export type { EmbedGrant } from './domain/artifact/embed.ts';
 export * from './domain/anchor/binding.ts';
 export * from './domain/comment/thread.ts';
 export * from './domain/errors.ts';
@@ -7,6 +8,7 @@ export * from './domain/policy/csp.ts';
 export * from './domain/policy/fragment.ts';
 export * from './ports/index.ts';
 export * from './application/artifacts.ts';
+export * from './application/embeds.ts';
 export * from './application/search.ts';
 export * from './application/gate.ts';
 export * from './application/comments.ts';

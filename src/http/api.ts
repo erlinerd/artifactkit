@@ -12,6 +12,9 @@
  *   DELETE /api/artifacts/:id/share           unshare
  *   GET    /api/artifacts/:id/access          who may read it, and at what role
  *   PUT    /api/artifacts/:id/access          set roles per email, and the link role
+ *   GET    /api/artifacts/:id/embeds          list embed grants without their URLs
+ *   POST   /api/artifacts/:id/embeds          create an embed grant and return its URL path
+ *   DELETE /api/artifacts/:id/embeds/:grantId revoke an embed grant
  *   GET    /api/artifacts/:id/comments        threads, bound against supplied anchors
  *   POST   /api/artifacts/:id/comments        open a thread
  *   POST   /api/comments/:threadId/replies    reply
@@ -34,6 +37,7 @@ import { requestCode, checkCode } from '../application/verification.ts';
 import { applyEngagement, listInvites, sendInvite } from '../application/invites.ts';
 import { approveAccessRequest, denyAccessRequest } from '../application/access-requests.ts';
 import { listThreads, openThread, replyToThread, setThreadStatus } from '../application/comments.ts';
+import { createEmbedGrant, listEmbedGrants, revokeEmbedGrant } from '../application/embeds.ts';
 import { createStateService } from '../application/state.ts';
 import { searchVersions, REGEX_UNSUPPORTED } from '../application/search.ts';
 import { asArtifactId } from '../domain/artifact/artifact.ts';
@@ -54,6 +58,8 @@ export interface ApiOptions {
   readonly deps: Deps;
   readonly auth: AuthPolicy;
   readonly baseUrl?: string;
+  /** Set false if a separate rendering host requires readers to pass an email gate. */
+  readonly embeds?: boolean;
   /** Capability runtime options (ADR 0007): extra modules, or capabilities that read `prompt` until consented. */
   readonly capabilities?: CapabilityServiceOptions;
   /**
@@ -116,10 +122,18 @@ const ROUTES = [
   { method: 'POST', path: '/api/webhooks/drain', summary: 'Deliver what is due (cron or queue)' },
 ] as const;
 
+const EMBED_ROUTES = [
+  { method: 'GET', path: '/api/artifacts/{id}/embeds', summary: 'List embed grants without their URLs' },
+  { method: 'POST', path: '/api/artifacts/{id}/embeds', summary: 'Create an embed grant and receive its URL path' },
+  { method: 'DELETE', path: '/api/artifacts/{id}/embeds/{grantId}', summary: 'Revoke an embed grant' },
+] as const;
+
 export function createApiHandler(options: ApiOptions): ApiHandler {
   const deps = withDefaultActivity(options.deps);
   const { auth } = options;
   const base = (options.baseUrl ?? '').replace(/\/$/, '');
+  const embeds = Boolean(deps.embedGrants) && options.embeds !== false;
+  const routes = embeds ? [...ROUTES, ...EMBED_ROUTES] : ROUTES;
   const capabilityRoutes = createCapabilityRoutes({ deps, auth, service: createCapabilityService(deps, options.capabilities) });
 
   const handler = async (request: Request): Promise<Response> => {
@@ -127,7 +141,7 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
     const path = unversioned(url.pathname.replace(/\/$/, '') || '/');
     const method = request.method.toUpperCase();
 
-    if (path === '/openapi.json') return json(buildDocument(base || url.origin));
+    if (path === '/openapi.json') return json(buildDocument(base || url.origin, { embeds }));
     if (path === '/docs' && (method === 'GET' || method === 'HEAD')) return scalarDocs();
 
     // Capability and data routes identify their own caller: a share-link visitor has no token at all.
@@ -468,6 +482,29 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
 
       const artifact = /^\/api\/artifacts\/([^/]+)(?:\/(share|comments|access))?$/.exec(path);
 
+      const embed = embeds && /^\/api\/artifacts\/([^/]+)\/embeds(?:\/([^/]+))?$/.exec(path);
+      if (embed && embed[1]) {
+        const id = embed[1];
+        const grantId = embed[2];
+        if (grantId) {
+          if (method !== 'DELETE') return fail(405, 'method_not_allowed', 'Use DELETE to revoke an embed grant');
+          return (await revokeEmbedGrant(deps, id, principal.id, grantId))
+            ? json({ revoked: true })
+            : fail(404, 'not_found', 'No such embed grant');
+        }
+        if (method === 'GET') return json({ grants: await listEmbedGrants(deps, id, principal.id) });
+        if (method === 'POST') {
+          const body = await readJson(request);
+          const { grant, token } = await createEmbedGrant(deps, id, principal.id, {
+            origins: body.origins,
+            version: body.version,
+            ttlSeconds: body.ttlSeconds,
+          });
+          return json({ grant, path: `/e/${grant.artifactId}/${grant.id}/${token}` }, 201);
+        }
+        return fail(405, 'method_not_allowed', 'Use GET or POST to list or create embed grants');
+      }
+
       if (artifact?.[1]) {
         const id = artifact[1];
         const sub = artifact[2];
@@ -605,13 +642,13 @@ export function createApiHandler(options: ApiOptions): ApiHandler {
         }
       }
 
-      return fail(404, 'not_found', `No route for ${method} ${path}`, { routes: ROUTES });
+      return fail(404, 'not_found', `No route for ${method} ${path}`, { routes });
     } catch (error) {
       return errorResponse(error);
     }
   };
 
-  return Object.assign(handler, { routes: ROUTES });
+  return Object.assign(handler, { routes });
 }
 
 export function view(meta: { id: string; title: string; description: string; version: number; versions: readonly { version: number; bytes: number; createdAt: string }[]; shareToken: string | null; sharePasswordHash?: string | undefined; capabilities?: Record<string, unknown> | undefined; contract?: string | null | undefined }, base: string) {

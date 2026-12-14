@@ -85,7 +85,7 @@ test('the domain never reaches for node:crypto, fetch, process or Date.now direc
 test('each runtime port lives in its own file under ports/ and is re-exported from the index', async () => {
   // So parallel work on assets, files, room and the rest merges without touching a shared file.
   const index = await readFile(join(SRC, 'ports', 'index.ts'), 'utf8');
-  for (const port of ['grant-store', 'principal-directory', 'doc-store', 'upload-ticket', 'asset-store', 'file-source', 'room-hub', 'sampler', 'tool-gateway', 'message-sender', 'verification-store', 'access-request-store']) {
+  for (const port of ['grant-store', 'principal-directory', 'doc-store', 'embed-grant-store', 'upload-ticket', 'asset-store', 'file-source', 'room-hub', 'sampler', 'tool-gateway', 'message-sender', 'verification-store', 'access-request-store']) {
     assert.match(index, new RegExp(`export \\* from '\\./${port}\\.ts'`), `${port} must be re-exported`);
     assert.ok((await readFile(join(SRC, 'ports', `${port}.ts`), 'utf8')).includes('export interface'), `${port} declares its own interface`);
   }

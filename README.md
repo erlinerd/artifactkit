@@ -383,6 +383,12 @@ Auth is optional and is a policy: `anonymous` (local), `bearer` (token → owner
 host server already authenticated). Ownership is always the authenticated principal, never a
 model-supplied argument. Details in `docs/hosting.md`.
 
+## Embeds
+
+Self-hosted deployments can enable read-only iframe links for selected sites. The artifact owner chooses
+the allowed origins, expiry and either a pinned version or the latest version. Each grant can be revoked
+independently. See the [host setup and API guide](docs/embeds.md).
+
 ## Tracking
 
 Events are already a port (`EventSink`), so analytics is an adapter, not an instrumentation pass:

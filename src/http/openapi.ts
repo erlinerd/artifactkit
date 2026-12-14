@@ -3,7 +3,9 @@
  * renders it at /docs; `npm run openapi` writes it to disk for SDK generators and editors.
  */
 
-export function buildDocument(base: string): Record<string, unknown> {
+import { MAX_EMBED_TTL_SECONDS } from '../domain/artifact/embed.ts';
+
+export function buildDocument(base: string, { embeds = true }: { embeds?: boolean } = {}): Record<string, unknown> {
   const artifact = {
     type: 'object',
     properties: {
@@ -40,6 +42,21 @@ export function buildDocument(base: string): Record<string, unknown> {
     '409': { description: 'Version conflict — re-read and retry', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
   });
 
+  const embedGrant = {
+    type: 'object',
+    required: ['artifactId', 'id', 'createdAt', 'expiresAt', 'origins', 'version'],
+    properties: {
+      artifactId: { type: 'string' },
+      id: { type: 'string' },
+      createdAt: { type: 'string', format: 'date-time' },
+      expiresAt: { type: 'string', format: 'date-time' },
+      origins: { type: 'array', items: { type: 'string', format: 'uri' } },
+      version: { type: ['integer', 'null'], minimum: 1, description: 'A fixed version, or null to render the latest version.' },
+    },
+  };
+  const embedRef = { $ref: '#/components/schemas/EmbedGrant' };
+  const embedPathParameter = (name: string) => ({ name, in: 'path', required: true, schema: { type: 'string' } });
+  const embedNotFound = { description: 'No such artifact or active embed grant' };
   // A read cannot conflict: a GET search inherits 400/401/403 but not the write-only 409.
   const readReplies = () => {
     const { '409': _conflict, ...rest } = replies();
@@ -491,6 +508,71 @@ export function buildDocument(base: string): Record<string, unknown> {
           },
         },
       },
+      ...(embeds ? {
+        '/api/artifacts/{id}/embeds': {
+          parameters: [embedPathParameter('id')],
+          get: {
+            tags: ['artifacts'],
+            summary: 'List embed grants',
+            responses: {
+              '200': { description: 'Grant metadata without secret paths', content: { 'application/json': { schema: {
+                type: 'object', required: ['grants'], properties: { grants: { type: 'array', items: embedRef } },
+              } } } },
+              '404': embedNotFound,
+              ...replies(),
+            },
+          },
+          post: {
+            tags: ['artifacts'],
+            summary: 'Create a read-only embed grant',
+            description: 'Returns the embed path once. Treat it as a bearer credential and join it to the artifacts host URL. ' +
+              'The browser limits framing to the listed origins. Anyone who obtains the full URL can open it directly until it expires or you revoke it.',
+            requestBody: { required: true, content: { 'application/json': { schema: {
+              type: 'object', required: ['origins'],
+              properties: {
+                origins: { type: 'array', minItems: 1, maxItems: 10, items: { type: 'string', format: 'uri' },
+                  description: 'Exact HTTPS origins. Localhost and 127.0.0.1 may use HTTP.', example: ['https://partner.example'] },
+                version: { type: ['integer', 'null'], minimum: 1, description: 'Use null or omit to keep up with the latest version.' },
+                ttlSeconds: { type: 'integer', minimum: 1, maximum: MAX_EMBED_TTL_SECONDS, description: 'How long to allow new requests. Defaults to 30 days.' },
+              },
+            } } } },
+            responses: {
+              '201': { description: 'Grant metadata and its one-time-disclosed embed path', content: { 'application/json': { schema: {
+                type: 'object', required: ['grant', 'path'], properties: { grant: embedRef, path: { type: 'string' } },
+              } } } },
+              '404': embedNotFound,
+              ...replies(),
+            },
+          },
+        },
+        '/api/artifacts/{id}/embeds/{grantId}': {
+          parameters: [embedPathParameter('id'), embedPathParameter('grantId')],
+          delete: {
+            tags: ['artifacts'],
+            summary: 'Revoke an embed grant',
+            responses: { '200': { description: 'Future requests through this grant will fail' }, '404': embedNotFound, ...replies() },
+          },
+        },
+        '/e/{id}/{grantId}/{token}': {
+          parameters: ['id', 'grantId', 'token'].map(embedPathParameter),
+          get: {
+            tags: ['artifacts'],
+            summary: 'Read a sandboxed embed',
+            security: [],
+            responses: {
+              '200': { description: 'Read-only HTML', content: { 'text/html': { schema: { type: 'string' } } } },
+              '404': embedNotFound,
+              '503': { description: 'Artifact storage temporarily unavailable' },
+            },
+          },
+          head: {
+            tags: ['artifacts'],
+            summary: 'Read embed response headers',
+            security: [],
+            responses: { '200': { description: 'Same headers as GET, empty body' }, '404': embedNotFound, '503': { description: 'Artifact storage temporarily unavailable' } },
+          },
+        },
+      } : {}),
       '/api/artifacts/{id}/comments': {
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         get: {
@@ -780,7 +862,7 @@ export function buildDocument(base: string): Record<string, unknown> {
           description: 'The token the deployment issued you. Ownership is the token, not an argument you pass.',
         },
       },
-      schemas: { Artifact: artifact, Error: error },
+      schemas: { Artifact: artifact, Error: error, ...(embeds ? { EmbedGrant: embedGrant } : {}) },
     },
   };
 }

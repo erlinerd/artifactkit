@@ -20,9 +20,12 @@ import { createRpcDocStore, createRpcGrantStore, type RpcCall, type RpcDocStoreO
 import { STATE_SCHEMA_SQL, createPostgresStateStore } from './state.ts';
 import { EVENTS_SCHEMA_SQL, createPostgresEventLog } from './events.ts';
 import { UPLOAD_TICKET_SCHEMA_SQL, createPostgresTicketLedger } from './tickets.ts';
+import { createPostgresEmbedGrantStore } from './embed-grants.ts';
 import { INVITE_SCHEMA_SQL, createPostgresInviteStore } from './invite.ts';
+import type { EmbedGrantStore } from '../../ports/embed-grant-store.ts';
 
 export { UPLOAD_TICKET_SCHEMA_SQL } from './tickets.ts';
+export { EMBED_GRANT_SCHEMA_SQL, createPostgresEmbedGrantStore } from './embed-grants.ts';
 export { INVITE_SCHEMA_SQL } from './invite.ts';
 
 export interface PgResult {
@@ -41,6 +44,8 @@ export interface PgAdapter {
   readonly events: ReturnType<typeof createPostgresEventLog>;
   /** Who besides the owner may use an artifact (ADR 0007). */
   readonly grants: GrantStore;
+  /** Opt-in. Apply EMBED_GRANT_SCHEMA_SQL before wiring the store to the host. */
+  readonly embeds: EmbedGrantStore;
   /** The `db` capability's documents, with native queries and atomic batches (ADR 0007). */
   readonly docs: DocStore;
   /** One-time upload tickets (ADR 0007 section 8): shared across instances, `take` is one atomic delete. */
@@ -354,6 +359,7 @@ export function createPostgresAdapter(rawPool: PgLike, options: RpcDocStoreOptio
     state: createPostgresStateStore(pool),
     events,
     grants: createRpcGrantStore(callFunction(pool)),
+    embeds: createPostgresEmbedGrantStore(pool),
     docs: createRpcDocStore(callFunction(pool), options),
     tickets: createPostgresTicketLedger(pool),
     invites: createPostgresInviteStore(pool),

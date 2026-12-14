@@ -14,6 +14,8 @@ import { createFsStateStore } from './state.ts';
 import { createFsEventLog } from './events.ts';
 import { createFsLeadStore } from './lead.ts';
 import { createFsGrantStore } from './grants.ts';
+import { createFsEmbedGrantStore } from './embed-grants.ts';
+import type { EmbedGrantStore } from '../../ports/embed-grant-store.ts';
 import { conflict } from '../../domain/errors.ts';
 import { createFsAssetStore } from './assets.ts';
 
@@ -26,6 +28,7 @@ export interface FsAdapter {
   readonly leads: LeadStore;
   /** Who besides the owner may use an artifact (ADR 0007). */
   readonly grants: GrantStore;
+  readonly embeds: EmbedGrantStore;
   /** The `db` capability's documents, as a state-backed store with its limits declared. */
   readonly docs: DocStore;
   /** The `assets` capability's bytes (ADR 0007, Tier 2). */
@@ -170,6 +173,9 @@ export function createFsAdapter(root: string): FsAdapter {
     assets: createFsAssetStore(root),
     leads: createFsLeadStore(root),
     grants: createFsGrantStore(root),
+    embeds: createFsEmbedGrantStore(root),
     events,
   };
 }
+
+export { createFsEmbedGrantStore } from './embed-grants.ts';

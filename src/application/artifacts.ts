@@ -11,7 +11,7 @@ import { accessFor, DEFAULT_ACCESS } from '../domain/access.ts';
 import { artifactCsp } from '../domain/policy/csp.ts';
 import { normalizeFragment } from '../domain/policy/fragment.ts';
 import { unsupported } from '../domain/errors.ts';
-import type { AccessRequestStore, AccessStore, AnalyticsStore, ArtifactStore, AssetStore, BodyStore, CommentStore, DocStore, FileSourceRegistry, GrantStore, InviteStore, LeadStore, MessageSender, PrincipalDirectory, RoomHub, Runtime, Sampler, SearchIndex, StateStore, ToolGateway, UploadTicketLedger, VerificationCodeStore } from '../ports/index.ts';
+import type { AccessRequestStore, AccessStore, AnalyticsStore, ArtifactStore, AssetStore, BodyStore, CommentStore, DocStore, EmbedGrantStore, FileSourceRegistry, GrantStore, InviteStore, LeadStore, MessageSender, PrincipalDirectory, RoomHub, Runtime, Sampler, SearchIndex, StateStore, ToolGateway, UploadTicketLedger, VerificationCodeStore } from '../ports/index.ts';
 import { commitMutation, type ActivityReader } from './events.ts';
 import { assertDeclarationServable } from './capabilities/declaration.ts';
 import { checkSharePassword, hashSharePassword } from './share-password.ts';
@@ -35,6 +35,8 @@ export interface Deps {
   readonly requests?: AccessRequestStore;
   readonly access?: AccessStore;
   readonly leads?: LeadStore;
+  /** A deployment opts in to embeds by installing its own grant store. */
+  readonly embedGrants?: EmbedGrantStore;
   readonly analytics?: AnalyticsStore;
   /**
    * Optional: the host's own search index. Absent means search walks the store's bodies, which is the
@@ -273,6 +275,7 @@ export async function deleteArtifact(deps: Deps, input: { id: string; by: string
     await deps.store.remove(artifact.id);
     const bodiesDeleted = await deps.bodies.removeArtifact(artifact.id);
     // Data and grants belong to the artifact and go with it.
+    await deps.embedGrants?.removeArtifact(artifact.id);
     await deps.caps?.grants?.removeArtifact(artifact.id);
     await deps.caps?.docs?.removeArtifact(artifact.id);
     await deps.caps?.assets?.removeArtifact(artifact.id);

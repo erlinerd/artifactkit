@@ -272,6 +272,7 @@ export interface Runtime extends Clock {
 export * from './grant-store.ts';
 export * from './principal-directory.ts';
 export * from './doc-store.ts';
+export * from './embed-grant-store.ts';
 export * from './upload-ticket.ts';
 export * from './asset-store.ts';
 export * from './file-source.ts';

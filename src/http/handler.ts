@@ -1,6 +1,6 @@
 /**
  * Driving adapter: a framework-free fetch handler. Mount it wherever — a Worker, a Node server, a
- * framework route — and it serves staff views and share links with the policy attached.
+ * framework route — and it serves staff views, share links, and embeds with their policy attached.
  *
  * The host check is deliberate: this handler answers only on the artifacts host, so an MCP endpoint
  * sharing the deployment never serves artifact routes and vice versa.
@@ -9,6 +9,7 @@
 import { serveArtifact, toCode, type Deps } from '../application/artifacts.ts';
 import { recordView as recordInviteView } from '../application/invites.ts';
 import { createAccessRoutes, renderAccessPage, type AccessPageOptions } from './access-page.ts';
+import { serveEmbed } from '../application/embeds.ts';
 import { GATE_COOKIE, PASS_TTL_SECONDS, captureLead, inspectEmail, mintPass, readPass, resolveGateTarget, type GateTarget } from '../application/gate.ts';
 import {
   UNLOCK_TTL_SECONDS,
@@ -23,6 +24,7 @@ import { ERROR_PAGE_CSP } from '../domain/policy/csp.ts';
 import { withCommentPicker } from '../browser/comment-picker.ts';
 import { allowShimInCsp, injectCompatShim } from '../browser/shim.ts';
 import { ARTIFACT_ID_PATTERN } from '../domain/artifact/artifact.ts';
+import { EMBED_KEY_PATTERN } from '../domain/artifact/embed.ts';
 import { createInProcessRateLimit } from '../adapters/memory/rate-limit.ts';
 import { GATE_CSP, renderGatePage } from './gate-page.ts';
 import { HOME_CSP, renderHomePage } from './home-page.ts';
@@ -133,11 +135,15 @@ export function createArtifactHandler(options: HandlerOptions): (request: Reques
   const cspFor = (served: { csp: string; declaresCapabilities: boolean }) => (shimWanted(served) ? allowShimInCsp(served.csp) : served.csp);
 
   return async (request) => {
+    const url = new URL(request.url);
     if (options.artifactsHost) {
       const host = (request.headers.get('host') ?? '').toLowerCase();
-      const url = new URL(request.url);
       if (host !== options.artifactsHost && url.hostname !== options.artifactsHost) return notFound();
     }
+
+    const method = request.method.toUpperCase();
+    // Embed requests do not establish a viewer session or install viewer chrome.
+    if (url.pathname.startsWith('/e/')) return embedPage(options, method, url.pathname);
 
     const browserCookie = 'ak_viewer';
     const existingBrowser = cookieOf(request, browserCookie);
@@ -148,10 +154,8 @@ export function createArtifactHandler(options: HandlerOptions): (request: Reques
       visitId: options.deps.runtime.ids.shareToken(),
     } : undefined; } catch { /* Optional analytics must not prevent delivery. */ }
     const analyticsCookie = analytics && browserId !== existingBrowser ? {
-      'Set-Cookie': `${browserCookie}=${browserId}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`,
+      'Set-Cookie': `${browserCookie}=${browserId}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${url.protocol === 'https:' ? '; Secure' : ''}`,
     } : {};
-    const method = request.method.toUpperCase();
-    const url = new URL(request.url);
     if (blobs) {
       const served = await blobs(request, url.pathname);
       if (served) return served;
@@ -544,8 +548,39 @@ function page(
 
 const notFound = () => plain(404, 'Not found');
 
-function plain(status: number, text: string, extra: Record<string, string> = {}): Response {
-  return new Response(`${text}\n`, {
+async function embedPage(options: HandlerOptions, method: string, path: string): Promise<Response> {
+  const miss = () => plain(404, 'Not found', {}, method);
+  if (!options.deps.embedGrants || options.gate?.enabled) return miss();
+
+  const parts = /^\/e\/([^/]+)\/([^/]+)\/([^/]+)\/?$/.exec(path);
+  const id = parts?.[1];
+  const grantId = parts?.[2];
+  const token = parts?.[3];
+  if (!id || !ARTIFACT_ID_PATTERN.test(id) || !grantId || !EMBED_KEY_PATTERN.test(grantId) || !token || !EMBED_KEY_PATTERN.test(token)) return miss();
+  if (method !== 'GET' && method !== 'HEAD') {
+    return plain(405, 'Method not allowed', { Allow: 'GET, HEAD' }, method);
+  }
+
+  try {
+    const { html, csp } = await serveEmbed(options.deps, id, grantId, token);
+    return new Response(method === 'HEAD' ? null : html, {
+      headers: {
+        ...COMMON,
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': csp,
+        'Cache-Control': 'private, no-store',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+      },
+    });
+  } catch (error) {
+    if (toCode(error) === 'not_found') return miss();
+    // Keep bearer URLs and storage errors away from application logs.
+    return plain(503, 'Artifact storage is unavailable; try again shortly.', { 'Retry-After': '30' }, method);
+  }
+}
+
+function plain(status: number, text: string, extra: Record<string, string> = {}, method = 'GET'): Response {
+  return new Response(method === 'HEAD' ? null : `${text}\n`, {
     status,
     headers: {
       ...COMMON,

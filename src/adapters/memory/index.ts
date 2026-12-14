@@ -11,6 +11,8 @@ import { createMemoryStateStore } from './state.ts';
 import { createMemoryEventLog } from './events.ts';
 import { createMemoryLeadStore } from './lead.ts';
 import { createMemoryGrantStore } from './grants.ts';
+import { createMemoryEmbedGrantStore } from './embed-grants.ts';
+import type { EmbedGrantStore } from '../../ports/embed-grant-store.ts';
 import { createMemoryTicketLedger } from './tickets.ts';
 import { createMemoryInviteStore } from './invite.ts';
 import { conflict } from '../../domain/errors.ts';
@@ -27,6 +29,7 @@ export interface MemoryAdapter {
   readonly leads: LeadStore;
   /** Who besides the owner may use an artifact (ADR 0007). */
   readonly grants: GrantStore;
+  readonly embeds: EmbedGrantStore;
   /** Who was invited, and whether they opened and read it (ADR 0009). */
   readonly invites: InviteStore;
   /** The `db` capability's documents, as a state-backed store with its limits declared. */
@@ -150,9 +153,15 @@ export function createMemoryAdapter(): MemoryAdapter {
     },
   };
 
-  return { store, bodies: bodyStore, comments: commentStore, state, access, analytics, leads: createMemoryLeadStore(), grants: createMemoryGrantStore(), docs: docStoreOverState(state), tickets: createMemoryTicketLedger(), invites: createMemoryInviteStore(), assets: createMemoryAssetStore(), events, inspect: { metas, bodies } };
+  return {
+    store, bodies: bodyStore, comments: commentStore, state, access, analytics,
+    leads: createMemoryLeadStore(), grants: createMemoryGrantStore(), embeds: createMemoryEmbedGrantStore(),
+    docs: docStoreOverState(state), tickets: createMemoryTicketLedger(), assets: createMemoryAssetStore(),
+    invites: createMemoryInviteStore(), events, inspect: { metas, bodies },
+  };
 }
 
 export { createMemoryTicketLedger } from './tickets.ts';
 export { createMemoryVerificationCodeStore } from './verification.ts';
 export { createMemoryAccessRequestStore } from './access-requests.ts';
+export { createMemoryEmbedGrantStore } from './embed-grants.ts';

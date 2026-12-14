@@ -9,6 +9,8 @@ export interface CspOptions {
   readonly limits: Limits;
   /** Origins allowed to frame the document. Empty means `'none'`. */
   readonly frameAncestors?: readonly string[];
+  /** A partner embed can run its own script without opening popups, forms, or downloads. */
+  readonly readOnlyEmbed?: boolean;
   /**
    * The page declares `assets`: let it load what it uploaded from `/_blob/<id>` on this origin, as
    * images, media, fonts, stylesheets and scripts. `connect-src` stays `'none'` (the contract does not
@@ -34,7 +36,7 @@ export function artifactCsp(options: CspOptions): string {
     "form-action 'none'",
     "base-uri 'none'",
     `frame-ancestors ${frameAncestors}`,
-    'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads',
+    options.readOnlyEmbed ? 'sandbox allow-scripts' : 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads',
   ].join('; ');
 }
 
