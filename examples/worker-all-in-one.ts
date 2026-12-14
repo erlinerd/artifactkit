@@ -282,6 +282,11 @@ export default {
       baseUrl: env.ARTIFACTS_HOST ? `https://${env.ARTIFACTS_HOST}` : '',
       interest: createInterest(memoryInterest()),
       home: { brand: 'erli artifacts' },
+      access: {
+        notify: env.RESEND_FROM ?? 'noreply@erlinerd.com',
+        requestTransaction: 'access-request',
+        codeTransaction: 'access-code',
+      },
     });
     return app(request);
   },
