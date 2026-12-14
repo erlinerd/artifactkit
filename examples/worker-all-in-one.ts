@@ -28,6 +28,7 @@ import { createInProcessSender } from '../src/adapters/webhook/in-process.ts';
 import { createInterest, memoryInterest } from '../src/interest/index.ts';
 import { createKvEventLog, createKvSubscriptionStore, createKvVerificationStore, createKvInviteStore, createKvAccessRequestStore, createKvAccessSettingsStore } from './erli-kv-services.ts';
 import { createResendSender } from './erli-resend-sender.ts';
+import { createResendEngagementSource } from './erli-resend-engagement.ts';
 import type { Deps } from '../src/application/artifacts.ts';
 
 export interface Env {
@@ -38,6 +39,7 @@ export interface Env {
   readonly ARTIFACTKIT_TOKENS?: string;
   readonly RESEND_API_KEY?: string;
   readonly RESEND_FROM?: string;
+  readonly RESEND_WEBHOOK_SECRET?: string;
 }
 
 const PROTOCOL_VERSION = '2025-06-18';
@@ -282,6 +284,9 @@ export default {
       baseUrl: env.ARTIFACTS_HOST ? `https://${env.ARTIFACTS_HOST}` : '',
       interest: createInterest(memoryInterest()),
       home: { brand: 'erli artifacts' },
+      ...(env.RESEND_WEBHOOK_SECRET
+        ? { engagement: { resend: createResendEngagementSource({ signingSecret: env.RESEND_WEBHOOK_SECRET }) } }
+        : {}),
       access: {
         notify: env.RESEND_FROM ?? 'noreply@erlinerd.com',
         requestTransaction: 'access-request',
