@@ -155,7 +155,7 @@ async function blobToolCall(
     }
     case 'artifact_blob_list': {
       await auth.authenticate(context);
-      const page = await kv.list({});
+      const page = await kv.list({ include: ['httpMetadata'] });
       const items = page.objects.map((o) => ({
         id: o.key,
         contentType: o.httpMetadata?.contentType ?? 'application/octet-stream',
@@ -186,16 +186,84 @@ async function requireBearer(env: Env, request: Request): Promise<Response | nul
   }
 }
 
+/** Security headers every blob read is served under, mirroring src/http/blob.ts. */
+const BLOB_SECURITY: Record<string, string> = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'none'; sandbox",
+  'cross-origin-resource-policy': 'cross-origin',
+  'access-control-allow-origin': '*',
+};
+
+const BLOB_DOCUMENT_DESTINATIONS = new Set(['document', 'iframe', 'frame', 'embed', 'object']);
+
+/** One bare 404 for every failed blob read, so nothing about the store can be probed. */
+function blobNotFound(): Response {
+  return new Response('Not found\n', {
+    status: 404,
+    headers: { ...BLOB_SECURITY, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store' },
+  });
+}
+
+/** `bytes=a-b`, `bytes=a-`, `bytes=-n` against a known size; null when absent, 'bad' when unsatisfiable. */
+function parseBlobRange(header: string | null, size: number): { start: number; end: number } | null | 'bad' {
+  if (!header) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  if (m[1] === '') {
+    const n = Number(m[2]);
+    return n === 0 ? 'bad' : { start: Math.max(0, size - n), end: size - 1 };
+  }
+  const start = Number(m[1]);
+  const end = m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1);
+  return start >= size || start > end ? 'bad' : { start, end };
+}
+
 async function handleBlob(request: Request, env: Env, id: string): Promise<Response> {
-  if (!blobIdOk(id)) return json({ error: 'invalid blob id' }, 400);
+  if (!blobIdOk(id)) return blobNotFound();
   const kv = blobStoreOf(env);
-  if (request.method === 'GET' || request.method === 'HEAD') {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD') {
     const obj = await kv.get(id, { type: 'arrayBuffer' });
-    if (!obj) return new Response('blob not found\n', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    if (!obj) return blobNotFound();
+    const bytes = new Uint8Array(obj.body);
     const contentType = obj.httpMetadata?.contentType ?? 'application/octet-stream';
-    return new Response(obj.body, {
-      headers: { 'content-type': contentType, 'cache-control': 'public, max-age=3600' },
-    });
+
+    // SVG is for images only: a navigation-shaped request is refused outright.
+    if (contentType === 'image/svg+xml') {
+      const dest = request.headers.get('sec-fetch-dest');
+      if ((dest && BLOB_DOCUMENT_DESTINATIONS.has(dest)) || request.headers.get('sec-fetch-mode') === 'navigate') return blobNotFound();
+    }
+
+    const etag = `"${id}"`;
+    const disposition =
+      contentType === 'image/svg+xml' || contentType.startsWith('image/') || contentType.startsWith('video/') || contentType.startsWith('font/')
+        ? 'inline'
+        : 'attachment';
+    const headers: Record<string, string> = {
+      ...BLOB_SECURITY,
+      'content-type': contentType,
+      etag,
+      'cache-control': 'public, max-age=3600',
+      'accept-ranges': 'bytes',
+      'content-disposition': disposition,
+    };
+    if (request.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers });
+
+    const range = parseBlobRange(request.headers.get('range'), bytes.byteLength);
+    if (range === 'bad') {
+      return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${bytes.byteLength}` } });
+    }
+    if (method === 'HEAD') return new Response(null, { status: 200, headers: { ...headers, 'content-length': String(bytes.byteLength) } });
+
+    if (range) {
+      const part = bytes.slice(range.start, range.end + 1);
+      return new Response(part, {
+        status: 206,
+        headers: { ...headers, 'content-range': `bytes ${range.start}-${range.end}/${bytes.byteLength}`, 'content-length': String(part.byteLength) },
+      });
+    }
+    return new Response(bytes, { status: 200, headers: { ...headers, 'content-length': String(bytes.byteLength) } });
   }
   if (request.method === 'PUT') {
     const denied = await requireBearer(env, request);
