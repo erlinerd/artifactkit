@@ -73,8 +73,9 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
  * is the blob id itself; the bucket is dedicated, so no prefix.
  */
 interface R2BucketLike {
-  get(key: string, options?: { type?: 'arrayBuffer' }): Promise<{
-    body: ArrayBuffer;
+  get(key: string): Promise<{
+    body: ReadableStream;
+    arrayBuffer(): Promise<ArrayBuffer>;
     httpMetadata?: { contentType?: string };
     size: number;
   } | null>;
@@ -224,9 +225,9 @@ async function handleBlob(request: Request, env: Env, id: string): Promise<Respo
   const kv = blobStoreOf(env);
   const method = request.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD') {
-    const obj = await kv.get(id, { type: 'arrayBuffer' });
+    const obj = await kv.get(id);
     if (!obj) return blobNotFound();
-    const bytes = new Uint8Array(obj.body);
+    const bytes = new Uint8Array(await obj.arrayBuffer());
     const contentType = obj.httpMetadata?.contentType ?? 'application/octet-stream';
 
     // SVG is for images only: a navigation-shaped request is refused outright.
