@@ -20,6 +20,7 @@
 import { createKvAdapter, type KVNamespaceLike } from '../src/adapters/cloudflare/kv.ts';
 import { webCryptoSigner, webIds } from '../src/adapters/runtime/web.ts';
 import { createApp } from '../src/http/app.ts';
+import { createApiHandler } from '../src/http/api.ts';
 import { createArtifactTools, type ArtifactTools, type ToolSpec, type ToolResult } from '../src/mcp/tools.ts';
 import { authFromEnv, type AuthContext, type AuthPolicy } from '../src/mcp/auth.ts';
 import { createEventService } from '../src/application/events.ts';
@@ -30,8 +31,6 @@ import { docStoreOverState } from '../src/adapters/docstore/over-state.ts';
 import { createKvEventLog, createKvSubscriptionStore, createKvVerificationStore, createKvInviteStore, createKvAccessRequestStore, createKvAccessSettingsStore } from './erli-kv-services.ts';
 import { createResendSender } from './erli-resend-sender.ts';
 import { createResendEngagementSource } from './erli-resend-engagement.ts';
-import { applyEngagement } from '../src/application/invites.ts';
-import { DomainError } from '../src/domain/errors.ts';
 import type { Deps } from '../src/application/artifacts.ts';
 
 export interface Env {
@@ -413,36 +412,23 @@ export default {
       baseUrl: env.ARTIFACTS_HOST ? `https://${env.ARTIFACTS_HOST}` : '',
       interest: createInterest(memoryInterest()),
       home: { brand: 'Erli Artifacts' },
-      ...(env.RESEND_WEBHOOK_SECRET
-        ? { engagement: { resend: createResendEngagementSource({ signingSecret: env.RESEND_WEBHOOK_SECRET }) } }
-        : {}),
       access: {
         notify: env.RESEND_FROM ?? 'noreply@help.erlinerd.com',
         requestTransaction: 'access-request',
         codeTransaction: 'access-code',
       },
     });
-    // Upstream's createApp never forwards `engagement` to the API handler (its own read-only
-    // deployment has no use for it), so the inbound webhook route would answer 404 even when
-    // sources are configured. Serve it here with the same semantics as src/http/api.ts: verify
-    // before parsing, drop non-engagement events, answer errors without leaking details.
-    if (url.pathname.startsWith('/api/inbound/engagement/') && env.RESEND_WEBHOOK_SECRET) {
-      const source = createResendEngagementSource({ signingSecret: env.RESEND_WEBHOOK_SECRET });
-      if (request.method !== 'POST') {
-        return json({ error: 'method_not_allowed', message: 'POST only' }, 405, { allow: 'POST' });
-      }
-      try {
-        const rawBody = await request.text();
-        const event = await source.read({ url, headers: request.headers, rawBody });
-        if (!event) return json({ ok: true, ignored: true });
-        return json({ ok: true, matched: await applyEngagement(deps, event) });
-      } catch (error) {
-        const status = error instanceof DomainError && error.code === 'forbidden' ? 403 : 400;
-        return json(
-          { error: error instanceof DomainError ? error.code : 'invalid', message: error instanceof Error ? error.message : 'delivery rejected' },
-          status,
-        );
-      }
+    // createApp never forwards an `engagement` option to the API handler, so the official
+    // /api/inbound/engagement/{provider} route would 404. Answer that prefix with an API
+    // handler built here, which carries the engagement sources the same official route does.
+    if (env.RESEND_WEBHOOK_SECRET && /^\/api\/inbound\/engagement\//.test(url.pathname)) {
+      const engagementApi = createApiHandler({
+        deps,
+        auth: authFromEnv({ ARTIFACTKIT_AUTH: env.ARTIFACTKIT_AUTH, ARTIFACTKIT_TOKENS: env.ARTIFACTKIT_TOKENS }),
+        baseUrl: env.ARTIFACTS_HOST ? `https://${env.ARTIFACTS_HOST}` : '',
+        engagement: { resend: createResendEngagementSource({ signingSecret: env.RESEND_WEBHOOK_SECRET }) },
+      });
+      return engagementApi(request);
     }
     return app(request);
   },
